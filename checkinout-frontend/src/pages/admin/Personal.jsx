@@ -513,6 +513,28 @@ export default function Personal() {
             <input className="input" required value={form.cedula} onChange={(e) => onFieldChange("cedula", e.target.value)} />
             {errores.cedula && <p className="text-xs text-red-600 mt-1">{errores.cedula}</p>}
           </div>
+          <div className="sm:col-span-3">
+            <label className="label">Fecha de ingreso <span className="text-red-500">*</span></label>
+            <input
+              type="date"
+              className="input"
+              required
+              value={form.fecha_ingreso}
+              onChange={(e) => onFieldChange("fecha_ingreso", e.target.value)}
+            />
+            {errores.fecha_ingreso && <p className="text-xs text-red-600 mt-1">{errores.fecha_ingreso}</p>}
+          </div>
+          <div className="sm:col-span-3">
+            <label className="label">Fecha de retiro (opcional)</label>
+            <input
+              type="date"
+              className="input"
+              min={form.fecha_ingreso || undefined}
+              value={form.fecha_retiro}
+              onChange={(e) => onFieldChange("fecha_retiro", e.target.value)}
+            />
+            {errores.fecha_retiro && <p className="text-xs text-red-600 mt-1">{errores.fecha_retiro}</p>}
+          </div>
           <div className="sm:col-span-2">
             <label className="label">Teléfono</label>
             <input className="input" value={form.telefono} onChange={(e) => onFieldChange("telefono", e.target.value)} />
@@ -538,28 +560,6 @@ export default function Personal() {
               <option value="Otro">Otro</option>
             </select>
             {errores.sexo && <p className="text-xs text-red-600 mt-1">{errores.sexo}</p>}
-          </div>
-          <div className="sm:col-span-3">
-            <label className="label">Fecha de ingreso <span className="text-red-500">*</span></label>
-            <input
-              type="date"
-              className="input"
-              required
-              value={form.fecha_ingreso}
-              onChange={(e) => onFieldChange("fecha_ingreso", e.target.value)}
-            />
-            {errores.fecha_ingreso && <p className="text-xs text-red-600 mt-1">{errores.fecha_ingreso}</p>}
-          </div>
-          <div className="sm:col-span-3">
-            <label className="label">Fecha de retiro (opcional)</label>
-            <input
-              type="date"
-              className="input"
-              min={form.fecha_ingreso || undefined}
-              value={form.fecha_retiro}
-              onChange={(e) => onFieldChange("fecha_retiro", e.target.value)}
-            />
-            {errores.fecha_retiro && <p className="text-xs text-red-600 mt-1">{errores.fecha_retiro}</p>}
           </div>
           <div className="sm:col-span-6">
             <label className="label">Correo</label>
