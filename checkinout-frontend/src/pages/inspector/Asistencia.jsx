@@ -150,7 +150,7 @@ export default function Asistencia() {
     return () => {
       alive = false;
     };
-  }, [cargarResumen, refrescarJornada]);
+  }, [cargarResumen, refrescarJornada, usuario]);
 
   useEffect(() => {
     if (!obra?.id) return undefined;

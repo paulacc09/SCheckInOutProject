@@ -69,6 +69,7 @@ export default function CamaraFacial({ modo, descriptor, onDescriptor, onIdentif
     if (!modelosListos) return undefined;
 
     let cancelled = false;
+    const video = videoRef.current;
 
     const iniciarCamara = async () => {
       try {
@@ -78,7 +79,6 @@ export default function CamaraFacial({ modo, descriptor, onDescriptor, onIdentif
           return;
         }
         streamRef.current = stream;
-        const video = videoRef.current;
         if (video) {
           video.srcObject = stream;
           await video.play().catch(() => {});
@@ -97,7 +97,6 @@ export default function CamaraFacial({ modo, descriptor, onDescriptor, onIdentif
         streamRef.current.getTracks().forEach((t) => t.stop());
         streamRef.current = null;
       }
-      const video = videoRef.current;
       if (video) video.srcObject = null;
     };
   }, [modelosListos]);

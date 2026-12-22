@@ -68,7 +68,7 @@ export default function Reportes() {
     return () => {
       alive = false;
     };
-  }, [usuario?.id, usuario?.rol]);
+  }, [usuario]);
 
   const generar = async (e) => {
     e.preventDefault();

@@ -12,8 +12,28 @@ const perfilRoutes = require('./src/routes/perfil.routes');
 
 const app = express();
 
+const allowedOrigins = (
+  process.env.CORS_ORIGIN ||
+  process.env.FRONTEND_URL ||
+  'http://localhost:5173'
+)
+  .split(',')
+  .map((origin) => origin.trim())
+  .filter(Boolean);
+
 // ✅ Middlewares PRIMERO
-app.use(cors());
+app.use(
+  cors({
+    origin(origin, callback) {
+      // Permitir peticiones sin cabecera Origin (health checks, curl, server-to-server)
+      if (!origin || allowedOrigins.includes(origin)) {
+        return callback(null, true);
+      }
+      return callback(new Error(`Origen no permitido por CORS: ${origin}`));
+    },
+    credentials: true
+  })
+);
 app.use(express.json());
 app.use(passport.initialize());
 

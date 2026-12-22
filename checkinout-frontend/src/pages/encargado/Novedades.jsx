@@ -222,7 +222,7 @@ export default function Novedades() {
     return () => {
       alive = false;
     };
-  }, [usuario?.id, usuario?.rol]);
+  }, [usuario]);
 
   const maxFecha = new Date().toISOString().slice(0, 10);
 

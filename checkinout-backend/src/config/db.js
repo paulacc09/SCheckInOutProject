@@ -10,17 +10,21 @@ const pool = mysql.createPool({
   timezone: 'Z',
   waitForConnections: true,
   connectionLimit: 10,
-  queueLimit: 0
+  queueLimit: 0,
+  enableKeepAlive: true,
+  keepAliveInitialDelay: 10000
 });
 
-pool.getConnection()
-  .then(conn => {
-    console.log('✅ Conexión a MySQL exitosa');
-    conn.release();
-  })
-  .catch(err => {
-    console.error('❌ Error conectando a MySQL:', err.message);
-    process.exit(1);
-  });
+if (process.env.SKIP_DB_INIT_CHECK !== 'true') {
+  pool.getConnection()
+    .then(conn => {
+      console.log('✅ Conexión a MySQL exitosa');
+      conn.release();
+    })
+    .catch(err => {
+      console.error('❌ Error conectando a MySQL:', err.message);
+      process.exit(1);
+    });
+}
 
 module.exports = pool;

@@ -214,7 +214,7 @@ export default function Personal() {
 
   const { items: filas, totalPages, page: safePage } = useMemo(
     () => paginate(sorted, page, PAGE_SIZE),
-    [sorted, page, PAGE_SIZE]
+    [sorted, page]
   );
 
   return (

@@ -81,6 +81,7 @@ export function NotificacionesProvider({ children }) {
   );
 }
 
+// eslint-disable-next-line react-refresh/only-export-components
 export const useNotificaciones = () => {
   const ctx = useContext(NotificacionesContext);
   if (!ctx) {

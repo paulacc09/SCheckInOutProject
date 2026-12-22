@@ -1,0 +1,124 @@
+process.env.SKIP_DB_INIT_CHECK = 'true';
+process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-secret-for-smoke';
+process.env.CORS_ORIGIN = 'http://localhost:5173';
+
+const { test, describe, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const http = require('node:http');
+const jwt = require('jsonwebtoken');
+
+const app = require('../app');
+const { success, error } = require('../src/utils/response');
+
+let server;
+let baseUrl;
+
+describe('SCheckInOut Backend Smoke Tests', () => {
+  before(async () => {
+    server = http.createServer(app);
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address();
+    baseUrl = `http://127.0.0.1:${port}`;
+  });
+
+  after(async () => {
+    if (server) {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
+  test('GET /api/ping responde 200 con mensaje de estado', async () => {
+    const res = await fetch(`${baseUrl}/api/ping`);
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.message, 'CheckInOut API funcionando ✅');
+  });
+
+  test('CORS permite origen configurado y bloquea orígenes no autorizados', async () => {
+    const allowedRes = await fetch(`${baseUrl}/api/ping`, {
+      headers: { Origin: 'http://localhost:5173' }
+    });
+    assert.equal(allowedRes.status, 200);
+    assert.equal(
+      allowedRes.headers.get('access-control-allow-origin'),
+      'http://localhost:5173'
+    );
+
+    const blockedRes = await fetch(`${baseUrl}/api/ping`, {
+      headers: { Origin: 'https://evil.example.com' }
+    });
+    assert.equal(blockedRes.headers.get('access-control-allow-origin'), null);
+  });
+
+  test('utils/response.js respeta el envelope { ok, data / message }', () => {
+    const makeRes = () => {
+      const out = { statusCode: null, payload: null };
+      return {
+        out,
+        status(code) {
+          out.statusCode = code;
+          return this;
+        },
+        json(body) {
+          out.payload = body;
+          return this;
+        }
+      };
+    };
+
+    const okMock = makeRes();
+    success(okMock, { id: 1 }, 201);
+    assert.equal(okMock.out.statusCode, 201);
+    assert.deepEqual(okMock.out.payload, { ok: true, data: { id: 1 } });
+
+    const errMock = makeRes();
+    error(errMock, 'Fallo de prueba', 400);
+    assert.equal(errMock.out.statusCode, 400);
+    assert.deepEqual(errMock.out.payload, { ok: false, message: 'Fallo de prueba' });
+  });
+
+  test('POST /api/empresas valida campos obligatorios antes de consultar BD', async () => {
+    const res = await fetch(`${baseUrl}/api/empresas`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        empresa: { nombre: 'AB', nit: '123' },
+        admin: { nombre: 'Ana', apellido: 'Lopez', email: 'ana@test.com', password: 'Password1' }
+      })
+    });
+    assert.equal(res.status, 400);
+    const body = await res.json();
+    assert.equal(body.ok, false);
+    assert.match(body.message, /nombre de la empresa/i);
+  });
+
+  test('POST /api/trabajadores rechaza trabajadores menores de 18 años', async () => {
+    const token = jwt.sign(
+      { id: 1, rol: 'administrador', empresa_id: 1, email: 'admin@test.com' },
+      process.env.JWT_SECRET,
+      { expiresIn: '1h' }
+    );
+
+    const hoy = new Date();
+    const fechaMenor = `${hoy.getFullYear() - 16}-05-10`;
+
+    const res = await fetch(`${baseUrl}/api/trabajadores`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`
+      },
+      body: JSON.stringify({
+        nombre: 'Carlos',
+        apellido: 'Perez',
+        cedula: '1000200300',
+        fecha_nacimiento: fechaMenor
+      })
+    });
+
+    assert.equal(res.status, 400);
+    const body = await res.json();
+    assert.equal(body.ok, false);
+    assert.equal(body.message, 'El trabajador debe ser mayor de 18 años');
+  });
+});
