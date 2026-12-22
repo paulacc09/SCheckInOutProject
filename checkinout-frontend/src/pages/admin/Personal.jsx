@@ -279,7 +279,9 @@ export default function Personal() {
           !txt ||
           `${t.nombre} ${t.apellido}`.toLowerCase().includes(txt) ||
           (t.cedula || "").toLowerCase().includes(txt);
-        const okEstado = !estado || t.estado === estado;
+        const okEstado =
+          !estado ||
+          (estado === "retirado" ? Boolean(t.fecha_retiro) : t.estado === estado);
         return okQ && okEstado;
       }),
     [trabajadores, q, estado]
@@ -439,6 +441,7 @@ export default function Personal() {
             <option value="">Todos los estados</option>
             <option value="activo">Activo</option>
             <option value="inactivo">Inactivo</option>
+            <option value="retirado">Retirado</option>
           </select>
           <select
             className="select sm:w-40"

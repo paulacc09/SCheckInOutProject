@@ -444,4 +444,37 @@ describe('SCheckInOut Backend Smoke Tests', () => {
       db.query = origQuery;
     }
   });
+
+  test('GET /api/obras/stats global cuenta trabajadores activos sin exigir asignaciones', async () => {
+    const db = require('../src/config/db');
+    const origQuery = db.query.bind(db);
+    let capturedTrabSql = '';
+    db.query = async (sql) => {
+      const s = String(sql);
+      if (s.includes('trabajadoresActivos')) {
+        capturedTrabSql = s;
+        return [[{ trabajadoresActivos: 357 }]];
+      }
+      if (s.includes('asistenciaHoy')) return [[{ asistenciaHoy: 0 }]];
+      if (s.includes('pendientes')) return [[{ pendientes: 0 }]];
+      return [[]];
+    };
+    try {
+      const token = jwt.sign(
+        { id: 1, rol: 'administrador', empresa_id: 1, email: 'admin@test.com' },
+        process.env.JWT_SECRET,
+        { expiresIn: '1h' }
+      );
+      const res = await fetch(`${baseUrl}/api/obras/stats`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      assert.equal(res.status, 200);
+      const body = await res.json();
+      assert.equal(body.ok, true);
+      assert.equal(body.data.trabajadoresActivos, 357);
+      assert.equal(capturedTrabSql.includes('JOIN asignaciones'), false);
+    } finally {
+      db.query = origQuery;
+    }
+  });
 });

@@ -235,17 +235,27 @@ const stats = async (req, res) => {
     const empresaId = req.usuario.empresa_id;
     const obraParam = obra_id && String(obra_id).trim() !== '' ? Number(obra_id) : null;
 
-    let sqlTrabajadores = `
-      SELECT COUNT(DISTINCT t.id) AS trabajadoresActivos 
-      FROM trabajadores t
-      JOIN asignaciones a ON a.trabajador_id = t.id AND a.estado = 'activo'
-      JOIN obras o ON o.id = a.obra_id AND o.estado = 'activa'
-      WHERE t.empresa_id = ? AND t.estado = 'activo'
-    `;
+    let sqlTrabajadores;
     const paramsTrab = [empresaId];
     if (obraParam != null) {
-      sqlTrabajadores += ' AND a.obra_id = ?';
+      sqlTrabajadores = `
+        SELECT COUNT(DISTINCT t.id) AS trabajadoresActivos
+        FROM trabajadores t
+        JOIN asignaciones a ON a.trabajador_id = t.id AND a.estado = 'activo'
+        WHERE t.empresa_id = ?
+          AND t.estado = 'activo'
+          AND (t.fecha_retiro IS NULL OR t.fecha_retiro > CURDATE())
+          AND a.obra_id = ?
+      `;
       paramsTrab.push(obraParam);
+    } else {
+      sqlTrabajadores = `
+        SELECT COUNT(DISTINCT t.id) AS trabajadoresActivos
+        FROM trabajadores t
+        WHERE t.empresa_id = ?
+          AND t.estado = 'activo'
+          AND (t.fecha_retiro IS NULL OR t.fecha_retiro > CURDATE())
+      `;
     }
     const [[{ trabajadoresActivos }]] = await db.query(sqlTrabajadores, paramsTrab);
 
