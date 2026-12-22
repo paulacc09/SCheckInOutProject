@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Plus, Search, Loader2, Pencil, AlertCircle } from "lucide-react";
+import { Plus, Search, Loader2, Pencil, AlertCircle, Eye } from "lucide-react";
 import api from "../../api/axios";
 import TopBar from "../../components/TopBar";
 import Modal from "../../components/Modal";
@@ -28,14 +28,16 @@ export default function Personal() {
   const [page, setPage] = useState(1);
   const [openModal, setOpenModal] = useState(false);
   const [editing, setEditing] = useState(null);
+  const [viewing, setViewing] = useState(null);
   const [saving, setSaving] = useState(false);
   const [errores, setErrores] = useState({});
   const [subcargos, setSubcargos] = useState([]);
   const [obras, setObras] = useState([]);
   const [form, setForm] = useState({
     nombre: "", apellido: "", cedula: "", telefono: "",
-    email: "", subcargo_id: "", estado: "activo",
-    tipo_documento: "CC", fecha_nacimiento: "", sexo: "",     obra_id: "",
+    email: "", contacto_emergencia_nombre: "", contacto_emergencia_celular: "",
+    subcargo_id: "", estado: "activo",
+    tipo_documento: "CC", fecha_nacimiento: "", sexo: "", obra_id: "",
   });
   const [mostrarBiometrico, setMostrarBiometrico] = useState(false);
   const [trabajadorNuevoId, setTrabajadorNuevoId] = useState(null);
@@ -92,6 +94,14 @@ export default function Personal() {
     if (form.sexo && !sexosValidos.includes(form.sexo)) {
       nuevosErrores.sexo = "El sexo debe ser M, F u Otro.";
     }
+    const contactoNombreLimpio = form.contacto_emergencia_nombre.trim();
+    const contactoCelularLimpio = form.contacto_emergencia_celular.trim();
+    if (contactoNombreLimpio && (contactoNombreLimpio.length < 2 || contactoNombreLimpio.length > 150)) {
+      nuevosErrores.contacto_emergencia_nombre = "El nombre del contacto debe tener entre 2 y 150 caracteres.";
+    }
+    if (contactoCelularLimpio && !telefonoRegex.test(contactoCelularLimpio)) {
+      nuevosErrores.contacto_emergencia_celular = "El celular debe tener solo números y entre 7 y 15 dígitos.";
+    }
 
     return nuevosErrores;
   };
@@ -138,6 +148,7 @@ export default function Personal() {
     await cargarOpcionesModal();
     setForm({
       nombre: "", apellido: "", cedula: "", telefono: "", email: "",
+      contacto_emergencia_nombre: "", contacto_emergencia_celular: "",
       subcargo_id: "", estado: "activo", tipo_documento: "CC",
       fecha_nacimiento: "", sexo: "", obra_id: "",
     });
@@ -150,6 +161,8 @@ export default function Personal() {
     setForm({
       nombre: t.nombre || "", apellido: t.apellido || "", cedula: t.cedula || "",
       telefono: t.telefono || "", email: t.email || "",
+      contacto_emergencia_nombre: t.contacto_emergencia_nombre || "",
+      contacto_emergencia_celular: t.contacto_emergencia_celular || "",
       subcargo_id: t.subcargo_id || "", estado: t.estado || "activo",
       tipo_documento: t.tipo_documento || "CC",
       fecha_nacimiento: t.fecha_nacimiento ? String(t.fecha_nacimiento).slice(0, 10) : "",
@@ -288,9 +301,14 @@ export default function Personal() {
                         </span>
                       </td>
                       <td>
-                        <button onClick={() => abrirEditar(t)} className="p-1.5 rounded-lg hover:bg-slate-100" title="Editar">
-                          <Pencil className="w-4 h-4 text-slate-600" />
-                        </button>
+                        <div className="flex items-center gap-1">
+                          <button onClick={() => setViewing(t)} className="p-1.5 rounded-lg hover:bg-slate-100" title="Ver ficha">
+                            <Eye className="w-4 h-4 text-slate-600" />
+                          </button>
+                          <button onClick={() => abrirEditar(t)} className="p-1.5 rounded-lg hover:bg-slate-100" title="Editar">
+                            <Pencil className="w-4 h-4 text-slate-600" />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -380,6 +398,33 @@ export default function Personal() {
             <input type="email" className="input" value={form.email} onChange={(e) => onFieldChange("email", e.target.value)} />
             {errores.email && <p className="text-xs text-red-600 mt-1">{errores.email}</p>}
           </div>
+          <div className="sm:col-span-6 pt-2 border-t border-slate-100">
+            <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Contacto de emergencia</p>
+          </div>
+          <div className="sm:col-span-3">
+            <label className="label">Nombre contacto de emergencia</label>
+            <input
+              className="input"
+              placeholder="Ej. María Pérez"
+              value={form.contacto_emergencia_nombre}
+              onChange={(e) => onFieldChange("contacto_emergencia_nombre", e.target.value)}
+            />
+            {errores.contacto_emergencia_nombre && (
+              <p className="text-xs text-red-600 mt-1">{errores.contacto_emergencia_nombre}</p>
+            )}
+          </div>
+          <div className="sm:col-span-3">
+            <label className="label">Celular contacto de emergencia</label>
+            <input
+              className="input"
+              placeholder="Ej. 3001234567"
+              value={form.contacto_emergencia_celular}
+              onChange={(e) => onFieldChange("contacto_emergencia_celular", e.target.value)}
+            />
+            {errores.contacto_emergencia_celular && (
+              <p className="text-xs text-red-600 mt-1">{errores.contacto_emergencia_celular}</p>
+            )}
+          </div>
           <div className="sm:col-span-6">
             <label className="label">Asignación y cargo</label>
           </div>
@@ -410,6 +455,38 @@ export default function Personal() {
             </div>
           )}
         </form>
+      </Modal>
+
+      <Modal
+        open={!!viewing}
+        onClose={() => setViewing(null)}
+        title={viewing ? `${viewing.nombre} ${viewing.apellido}` : "Ficha del trabajador"}
+        size="md"
+        footer={
+          <button onClick={() => setViewing(null)} className="btn btn-outline">Cerrar</button>
+        }
+      >
+        {viewing && (
+          <div className="space-y-4 text-sm">
+            <div className="grid grid-cols-2 gap-3">
+              <div><span className="text-slate-500 block text-xs">Documento</span><span className="font-mono">{viewing.tipo_documento || "CC"} {viewing.cedula}</span></div>
+              <div><span className="text-slate-500 block text-xs">Estado</span><span className="font-medium capitalize">{viewing.estado}</span></div>
+              <div><span className="text-slate-500 block text-xs">Teléfono</span><span>{viewing.telefono || "—"}</span></div>
+              <div><span className="text-slate-500 block text-xs">Correo</span><span>{viewing.email || "—"}</span></div>
+              <div><span className="text-slate-500 block text-xs">Cargo</span><span>{viewing.subcargo || viewing.subcargo_nombre || "—"}</span></div>
+              <div><span className="text-slate-500 block text-xs">Obra</span><span>{viewing.obra_nombre || "—"}</span></div>
+              <div><span className="text-slate-500 block text-xs">Fecha de nacimiento</span><span>{viewing.fecha_nacimiento ? String(viewing.fecha_nacimiento).slice(0, 10) : "—"}</span></div>
+              <div><span className="text-slate-500 block text-xs">Sexo</span><span>{viewing.sexo || "—"}</span></div>
+            </div>
+            <div className="pt-3 border-t border-slate-100">
+              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500 mb-2">Contacto de emergencia</p>
+              <div className="grid grid-cols-2 gap-3">
+                <div><span className="text-slate-500 block text-xs">Nombre</span><span className="font-medium text-slate-800">{viewing.contacto_emergencia_nombre || "—"}</span></div>
+                <div><span className="text-slate-500 block text-xs">Celular</span><span className="font-mono text-slate-800">{viewing.contacto_emergencia_celular || "—"}</span></div>
+              </div>
+            </div>
+          </div>
+        )}
       </Modal>
 
       {mostrarBiometrico && (

@@ -11,7 +11,18 @@ const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const tiposDocumentoValidos = ['CC', 'CE', 'Pasaporte', 'TI', 'PEP'];
 const sexosValidos = ['M', 'F', 'Otro'];
 
-const validarDatosTrabajador = ({ nombre, apellido, cedula, telefono, email, tipo_documento, sexo, fecha_nacimiento }, res) => {
+const validarDatosTrabajador = ({
+  nombre,
+  apellido,
+  cedula,
+  telefono,
+  email,
+  tipo_documento,
+  sexo,
+  fecha_nacimiento,
+  contacto_emergencia_nombre,
+  contacto_emergencia_celular
+}, res) => {
   const nombreLimpio = String(nombre || '').trim();
   const apellidoLimpio = String(apellido || '').trim();
   const cedulaLimpia = String(cedula || '').trim();
@@ -19,6 +30,8 @@ const validarDatosTrabajador = ({ nombre, apellido, cedula, telefono, email, tip
   const emailLimpio = email ? String(email).trim() : '';
   const tipoDocumentoFinal = tipo_documento || 'CC';
   const sexoLimpio = sexo ? String(sexo).trim() : '';
+  const contactoNombreLimpio = contacto_emergencia_nombre ? String(contacto_emergencia_nombre).trim() : '';
+  const contactoCelularLimpio = contacto_emergencia_celular ? String(contacto_emergencia_celular).trim() : '';
 
   if (!nombreApellidoRegex.test(nombreLimpio)) {
     error(res, 'El nombre debe tener entre 2 y 50 caracteres y solo contener letras y espacios.', 400);
@@ -65,6 +78,14 @@ const validarDatosTrabajador = ({ nombre, apellido, cedula, telefono, email, tip
       error(res, 'El trabajador debe ser mayor de 18 años', 400);
       return false;
     }
+  }
+  if (contactoNombreLimpio && (contactoNombreLimpio.length < 2 || contactoNombreLimpio.length > 150)) {
+    error(res, 'El nombre del contacto de emergencia debe tener entre 2 y 150 caracteres.', 400);
+    return false;
+  }
+  if (contactoCelularLimpio && !telefonoRegex.test(contactoCelularLimpio)) {
+    error(res, 'El celular del contacto de emergencia debe contener solo números y tener entre 7 y 15 dígitos.', 400);
+    return false;
   }
   return true;
 };
@@ -146,7 +167,8 @@ const listar = async (req, res) => {
 
     const selectFields = `
       SELECT t.id, t.empresa_id, t.nombre, t.apellido, t.tipo_documento, t.cedula, t.fecha_nacimiento, t.sexo,
-             t.telefono, t.email, t.subcargo_id, t.estado, t.created_at, t.updated_at,
+             t.telefono, t.email, t.contacto_emergencia_nombre, t.contacto_emergencia_celular,
+             t.subcargo_id, t.estado, t.created_at, t.updated_at,
              s.nombre AS subcargo, e.nombre AS empresa, ob.id AS obra_id, ob.nombre AS obra_nombre
     `;
 
@@ -178,7 +200,8 @@ const obtener = async (req, res) => {
   try {
     const [rows] = await db.query(`
       SELECT t.id, t.empresa_id, t.nombre, t.apellido, t.tipo_documento, t.cedula, t.fecha_nacimiento, t.sexo,
-             t.telefono, t.email, t.subcargo_id, t.estado, t.created_at, t.updated_at,
+             t.telefono, t.email, t.contacto_emergencia_nombre, t.contacto_emergencia_celular,
+             t.subcargo_id, t.estado, t.created_at, t.updated_at,
              s.nombre AS subcargo
       FROM trabajadores t
       LEFT JOIN subcargos s ON s.id = t.subcargo_id
@@ -192,23 +215,66 @@ const obtener = async (req, res) => {
 };
 
 const crear = async (req, res) => {
-  const { nombre, apellido, tipo_documento, cedula, fecha_nacimiento, sexo, telefono, email, subcargo_id, obra_id } = req.body;
+  const {
+    nombre,
+    apellido,
+    tipo_documento,
+    cedula,
+    fecha_nacimiento,
+    sexo,
+    telefono,
+    email,
+    contacto_emergencia_nombre,
+    contacto_emergencia_celular,
+    subcargo_id,
+    obra_id
+  } = req.body;
   if (!nombre || !apellido || !cedula) {
     return error(res, 'nombre, apellido y cedula son requeridos');
   }
-  if (!validarDatosTrabajador({ nombre, apellido, cedula, telefono, email, tipo_documento, sexo, fecha_nacimiento }, res)) return;
+  if (!validarDatosTrabajador({
+    nombre,
+    apellido,
+    cedula,
+    telefono,
+    email,
+    tipo_documento,
+    sexo,
+    fecha_nacimiento,
+    contacto_emergencia_nombre,
+    contacto_emergencia_celular
+  }, res)) return;
   try {
     const tipoDocumentoFinal = tipo_documento || 'CC';
     const fechaNacimientoSanitized = sanitizeOptional(fecha_nacimiento);
     const sexoSanitized = sanitizeOptional(sexo);
-    const telefonoSanitized = sanitizeOptional(telefono);
-    const emailSanitized = sanitizeOptional(email);
+    const telefonoSanitized = sanitizeOptional(telefono ? String(telefono).trim() : '');
+    const emailSanitized = sanitizeOptional(email ? String(email).trim() : '');
+    const contactoNombreSanitized = sanitizeOptional(
+      contacto_emergencia_nombre ? String(contacto_emergencia_nombre).trim() : ''
+    );
+    const contactoCelularSanitized = sanitizeOptional(
+      contacto_emergencia_celular ? String(contacto_emergencia_celular).trim() : ''
+    );
     const subcargoIdSanitized = sanitizeOptional(subcargo_id);
 
     const [result] = await db.query(
-      `INSERT INTO trabajadores (empresa_id, nombre, apellido, tipo_documento, cedula, fecha_nacimiento, sexo, telefono, email, subcargo_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [req.usuario.empresa_id, nombre, apellido, tipoDocumentoFinal, cedula, fechaNacimientoSanitized, sexoSanitized, telefonoSanitized, emailSanitized, subcargoIdSanitized]
+      `INSERT INTO trabajadores (empresa_id, nombre, apellido, tipo_documento, cedula, fecha_nacimiento, sexo, telefono, email, contacto_emergencia_nombre, contacto_emergencia_celular, subcargo_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        req.usuario.empresa_id,
+        String(nombre).trim(),
+        String(apellido).trim(),
+        tipoDocumentoFinal,
+        String(cedula).trim(),
+        fechaNacimientoSanitized,
+        sexoSanitized,
+        telefonoSanitized,
+        emailSanitized,
+        contactoNombreSanitized,
+        contactoCelularSanitized,
+        subcargoIdSanitized
+      ]
     );
     await asignarObraSiCorresponde({ trabajadorId: result.insertId, obraId: obra_id });
     return success(res, { id: result.insertId }, 201);
@@ -219,14 +285,45 @@ const crear = async (req, res) => {
 };
 
 const actualizar = async (req, res) => {
-  const { nombre, apellido, tipo_documento, cedula, fecha_nacimiento, sexo, telefono, email, subcargo_id, estado, obra_id } = req.body;
-  if (!validarDatosTrabajador({ nombre, apellido, cedula, telefono, email, tipo_documento, sexo, fecha_nacimiento }, res)) return;
+  const {
+    nombre,
+    apellido,
+    tipo_documento,
+    cedula,
+    fecha_nacimiento,
+    sexo,
+    telefono,
+    email,
+    contacto_emergencia_nombre,
+    contacto_emergencia_celular,
+    subcargo_id,
+    estado,
+    obra_id
+  } = req.body;
+  if (!validarDatosTrabajador({
+    nombre,
+    apellido,
+    cedula,
+    telefono,
+    email,
+    tipo_documento,
+    sexo,
+    fecha_nacimiento,
+    contacto_emergencia_nombre,
+    contacto_emergencia_celular
+  }, res)) return;
   try {
     const tipoDocumentoFinal = tipo_documento || 'CC';
     const fechaNacimientoSanitized = sanitizeOptional(fecha_nacimiento);
     const sexoSanitized = sanitizeOptional(sexo);
-    const telefonoSanitized = sanitizeOptional(telefono);
-    const emailSanitized = sanitizeOptional(email);
+    const telefonoSanitized = sanitizeOptional(telefono ? String(telefono).trim() : '');
+    const emailSanitized = sanitizeOptional(email ? String(email).trim() : '');
+    const contactoNombreSanitized = sanitizeOptional(
+      contacto_emergencia_nombre ? String(contacto_emergencia_nombre).trim() : ''
+    );
+    const contactoCelularSanitized = sanitizeOptional(
+      contacto_emergencia_celular ? String(contacto_emergencia_celular).trim() : ''
+    );
     const subcargoIdSanitized = sanitizeOptional(subcargo_id);
     const estadoSanitized = (estado || 'activo').toLowerCase();
 
@@ -241,9 +338,24 @@ const actualizar = async (req, res) => {
       : rows[0].estado;
 
     const [result] = await db.query(
-      `UPDATE trabajadores SET nombre=?, apellido=?, tipo_documento=?, cedula=?, fecha_nacimiento=?, sexo=?, telefono=?, email=?, subcargo_id=?, estado=?
+      `UPDATE trabajadores SET nombre=?, apellido=?, tipo_documento=?, cedula=?, fecha_nacimiento=?, sexo=?, telefono=?, email=?, contacto_emergencia_nombre=?, contacto_emergencia_celular=?, subcargo_id=?, estado=?
        WHERE id=? AND empresa_id=?`,
-      [nombre, apellido, tipoDocumentoFinal, cedula, fechaNacimientoSanitized, sexoSanitized, telefonoSanitized, emailSanitized, subcargoIdSanitized, estadoFinal, req.params.id, req.usuario.empresa_id]
+      [
+        String(nombre).trim(),
+        String(apellido).trim(),
+        tipoDocumentoFinal,
+        String(cedula).trim(),
+        fechaNacimientoSanitized,
+        sexoSanitized,
+        telefonoSanitized,
+        emailSanitized,
+        contactoNombreSanitized,
+        contactoCelularSanitized,
+        subcargoIdSanitized,
+        estadoFinal,
+        req.params.id,
+        req.usuario.empresa_id
+      ]
     );
     if (!result.affectedRows) return error(res, 'Trabajador no encontrado', 404);
     await asignarObraSiCorresponde({ trabajadorId: req.params.id, obraId: obra_id });

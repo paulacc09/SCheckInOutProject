@@ -93,7 +93,7 @@ SCheckInOutProject/
 
 ## Requisitos e instalación
 
-**Requisitos:** Node.js, npm, Git, MySQL accesible con el esquema base y las migraciones de `checkinout-backend/migrations/` aplicadas manualmente (`001_obras_encargado_id.sql`, `002_create_traspasos_table.sql`).
+**Requisitos:** Node.js, npm, Git, MySQL accesible con el esquema base y las migraciones de `checkinout-backend/migrations/` aplicadas manualmente (`001_obras_encargado_id.sql`, `002_create_traspasos_table.sql`, `003_trabajadores_contacto_emergencia.sql`).
 
 ```bash
 git clone https://github.com/paulacc09/SCheckInOutProject.git
@@ -211,7 +211,7 @@ El login exige que el rol seleccionado en la UI coincida con `usuario.rol` devue
 | Asistencias | `admin/Asistencias.jsx` | `/asistencia/resumen-trabajadores`, `/obras` |
 | Reportes | `admin/Reportes.jsx` | `/reportes/resumen`; exportación CSV/PDF en cliente |
 | Documentos | `admin/Documentos.jsx` | `/documentos`, `/trabajadores` |
-| Novedades | `admin/Novedades.jsx` | `/novedades`, `PATCH /novedades/:id/resolver` |
+| Novedades | `admin/Novedades.jsx` | `/novedades`, `PATCH /novedades/:id/resolver`, `/traspasos`, `PATCH /traspasos/:id/estado` |
 | Configuración / perfil | `admin/Configuracion.jsx`, `admin/Perfil.jsx` | `/configuracion`, `/perfil` |
 | Notificaciones | `admin/Notificaciones.jsx` | `/notificaciones` |
 

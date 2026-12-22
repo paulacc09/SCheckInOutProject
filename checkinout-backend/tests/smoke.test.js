@@ -121,4 +121,49 @@ describe('SCheckInOut Backend Smoke Tests', () => {
     assert.equal(body.ok, false);
     assert.equal(body.message, 'El trabajador debe ser mayor de 18 años');
   });
+
+  test('POST /api/trabajadores valida formato de contacto de emergencia', async () => {
+    const token = jwt.sign(
+      { id: 1, rol: 'administrador', empresa_id: 1, email: 'admin@test.com' },
+      process.env.JWT_SECRET,
+      { expiresIn: '1h' }
+    );
+
+    const badNameRes = await fetch(`${baseUrl}/api/trabajadores`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`
+      },
+      body: JSON.stringify({
+        nombre: 'Carlos',
+        apellido: 'Perez',
+        cedula: '1000200300',
+        contacto_emergencia_nombre: 'A'
+      })
+    });
+    assert.equal(badNameRes.status, 400);
+    const badNameBody = await badNameRes.json();
+    assert.equal(badNameBody.ok, false);
+    assert.match(badNameBody.message, /contacto de emergencia/i);
+
+    const badPhoneRes = await fetch(`${baseUrl}/api/trabajadores`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`
+      },
+      body: JSON.stringify({
+        nombre: 'Carlos',
+        apellido: 'Perez',
+        cedula: '1000200300',
+        contacto_emergencia_nombre: 'Maria Perez',
+        contacto_emergencia_celular: '123-abc'
+      })
+    });
+    assert.equal(badPhoneRes.status, 400);
+    const badPhoneBody = await badPhoneRes.json();
+    assert.equal(badPhoneBody.ok, false);
+    assert.match(badPhoneBody.message, /celular del contacto de emergencia/i);
+  });
 });
