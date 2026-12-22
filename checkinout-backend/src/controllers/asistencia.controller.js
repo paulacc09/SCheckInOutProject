@@ -27,7 +27,7 @@ const abrirJornada = async (req, res) => {
 
       if (obraRows.length) {
         const { nombre, empresa_id } = obraRows[0];
-        const nombreInspector = await obtenerNombreCompleto(req.usuario.id);
+        const nombreInspector = await obtenerNombreCompleto(req.usuario, 'Inspector');
         const [admins] = await db.query(
           `SELECT id FROM usuarios WHERE rol = 'administrador' AND empresa_id = ?`,
           [empresa_id]
@@ -92,7 +92,7 @@ const cerrarJornada = async (req, res) => {
 
       if (jornadaRows.length) {
         const { obra_nombre, empresa_id } = jornadaRows[0];
-        const nombreInspector = await obtenerNombreCompleto(req.usuario.id);
+        const nombreInspector = await obtenerNombreCompleto(req.usuario, 'Inspector');
         const [admins] = await db.query(
           `SELECT id FROM usuarios WHERE rol = 'administrador' AND empresa_id = ?`,
           [empresa_id]

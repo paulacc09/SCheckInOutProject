@@ -66,11 +66,12 @@ SCheckInOutProject/
 ├── checkinout-backend/
 │   ├── server.js
 │   ├── app.js
+│   ├── migrations/         # Migraciones SQL manuales (001_..., 002_...)
 │   └── src/
 │       ├── config/db.js
 │       ├── controllers/
 │       ├── routes/
-│       └── utils/          # passport, auth/roles middleware, response, audit, mailer…
+│       └── utils/          # passport, auth middleware, response, audit, mailer…
 │
 └── checkinout-frontend/
     ├── vercel.json
@@ -92,7 +93,7 @@ SCheckInOutProject/
 
 ## Requisitos e instalación
 
-**Requisitos:** Node.js, npm, Git, MySQL accesible con esquema acorde a los controladores del backend.
+**Requisitos:** Node.js, npm, Git, MySQL accesible con el esquema base y las migraciones de `checkinout-backend/migrations/` aplicadas manualmente (`001_obras_encargado_id.sql`, `002_create_traspasos_table.sql`).
 
 ```bash
 git clone https://github.com/paulacc09/SCheckInOutProject.git
@@ -169,7 +170,7 @@ VITE_API_URL=http://localhost:3000/api
 | Rol (BD) | Prefijo | Ruta inicial | Módulos |
 |----------|---------|--------------|---------|
 | `administrador` | `/admin/...` | `/admin/obras` | Obras, personal, roles, dispositivos, asistencias, reportes, documentos, novedades, configuración, perfil, notificaciones |
-| `inspector_sst` | `/sst/...` | `/sst/asistencia` | Asistencia, personal en obra, novedades, reportes; documentos pendiente |
+| `inspector_sst` | `/sst/...` | `/sst/asistencia` | Asistencia, personal en obra, novedades, reportes, documentos (solo lectura) |
 | `encargado` | `/encargado/...` | `/encargado/asistencia` | Asistencia, personal en obra, novedades, traspasos, perfil, notificaciones |
 
 El login exige que el rol seleccionado en la UI coincida con `usuario.rol` devuelto por el servidor.
@@ -222,7 +223,7 @@ El login exige que el rol seleccionado en la UI coincida con `usuario.rol` devue
 | Personal en obra | `inspector/Personal.jsx` | `/obras`, `/trabajadores`, `/subcargos`, `/asistencia/...` |
 | Novedades | `inspector/Novedades.jsx` | `/novedades`, `POST /novedades`, `PATCH /novedades/:id/estado` |
 | Reportes | `inspector/Reportes.jsx` | `/reportes/asistencia`, `/ausencias`, `/horas` |
-| Documentos | `inspector/Documentos.jsx` | *Pendiente* |
+| Documentos | `inspector/Documentos.jsx` | Reutiliza `admin/Documentos.jsx` en modo solo lectura (`readOnly`) |
 | Perfil / notificaciones | Reutiliza `admin/Perfil.jsx`, `admin/Notificaciones.jsx` | `/perfil`, `/notificaciones` |
 
 #### Encargado (`/encargado/...`)
@@ -265,7 +266,7 @@ Todas bajo el prefijo `/api`. Ping: `GET /api/ping`.
 | Prefijo | Auth | Descripción |
 |---------|------|-------------|
 | `/auth` | Mixto | Login, Google OAuth, recuperación de contraseña |
-| `/empresas` | Público `POST /` | Registro de empresa |
+| `/empresas` | Mixto (`POST /` público) | Registro de empresa y preferencias de notificación (`GET/PATCH /notificaciones` con JWT) |
 | `/trabajadores` | JWT | CRUD, estado, descriptor facial |
 | `/obras` | JWT | CRUD, stats, estado |
 | `/subcargos` | JWT | Catálogo de subcargos |
@@ -353,7 +354,14 @@ Todas bajo el prefijo `/api`. Ping: `GET /api/ping`.
 | Operación | Ruta |
 |-----------|------|
 | Novedades | `GET/POST /api/novedades`, `PATCH /api/novedades/:id/resolver`, `PATCH /api/novedades/:id/estado` |
-| Traspasos | `GET/POST /api/traspasos`, `PATCH /api/traspasos/:id/estado` |
+| Traspasos | `GET/POST /api/traspasos`, `PATCH /api/traspasos/:id/estado` (al aprobar, actualiza atómicamente `asignaciones` en BD) |
+
+### Empresas y notificaciones
+
+| Operación | Ruta |
+|-----------|------|
+| Registrar empresa + admin | `POST /api/empresas` |
+| Preferencias de notificación | `GET /api/empresas/notificaciones`, `PATCH /api/empresas/notificaciones` |
 
 ---
 

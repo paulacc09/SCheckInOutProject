@@ -89,6 +89,25 @@ export default function Dispositivos() {
     [sorted, page]
   );
 
+  const sugerirIdDispositivo = () => {
+    const existing = new Set(rows.map((r) => String(r.id)));
+    let max = 0;
+    for (const id of existing) {
+      const m = id.match(/^DEV-(\d+)$/i);
+      if (m) {
+        const n = parseInt(m[1], 10);
+        if (n > max) max = n;
+      }
+    }
+    let next = Math.max(max + 1, rows.length + 1);
+    let candidate = `DEV-${String(next).padStart(3, "0")}`;
+    while (existing.has(candidate)) {
+      next++;
+      candidate = `DEV-${String(next).padStart(3, "0")}`;
+    }
+    return candidate;
+  };
+
   const abrirCrear = () => {
     setEditing(null);
     setFormErr({});
@@ -96,7 +115,7 @@ export default function Dispositivos() {
     setShowPin(false);
     setForm({
       nombre: "",
-      idManual: "",
+      idManual: sugerirIdDispositivo(),
       obra: obrasOpts[0] != null ? String(obrasOpts[0].id) : "",
       pin: "",
     });
@@ -324,8 +343,16 @@ export default function Dispositivos() {
             {formErr.nombre && <p className="text-xs text-red-600 mt-1">{formErr.nombre}</p>}
           </div>
           <div>
-            <label className="label">ID dispositivo</label>
-            <input className="input" placeholder="DEV-001 (auto si vacío)" value={form.idManual} onChange={(e) => setForm((f) => ({ ...f, idManual: e.target.value }))} />
+            <label className="label flex items-center justify-between">
+              <span>ID dispositivo</span>
+              <span className="text-xs text-slate-400 font-normal">Autogenerado</span>
+            </label>
+            <input
+              className="input bg-slate-100 text-slate-600 font-mono cursor-not-allowed"
+              placeholder="DEV-001"
+              value={form.idManual}
+              readOnly
+            />
           </div>
           <div>
             <label className="label">Obra asignada</label>

@@ -25,18 +25,44 @@ export default function Configuracion() {
     },
   });
 
+  const [loading, setLoading] = useState(true);
+
   useEffect(() => {
     (async () => {
+      setLoading(true);
       const r = await configService.getConfig();
-      if (r.ok) setForm(r.data);
+      if (r.ok && r.data) {
+        setForm(r.data);
+      }
+      setLoading(false);
     })();
   }, []);
+
+  const toggleNotificacion = async (key) => {
+    const nextVal = !form.notificaciones[key];
+    setForm((f) => ({
+      ...f,
+      notificaciones: { ...f.notificaciones, [key]: nextVal },
+    }));
+    const r = await configService.updateNotificaciones({ [key]: nextVal });
+    if (r.ok) {
+      setFlash({ type: "ok", message: "Preferencia de notificación actualizada" });
+    } else {
+      setForm((f) => ({
+        ...f,
+        notificaciones: { ...f.notificaciones, [key]: !nextVal },
+      }));
+      setFlash({ type: "error", message: r.message || "Error al actualizar notificación" });
+    }
+  };
 
   const guardar = async () => {
     const r = await configService.saveConfig(form);
     if (r.ok) {
       setForm(r.data);
       setFlash({ type: "ok", message: "Cambios guardados" });
+    } else {
+      setFlash({ type: "error", message: r.message || "Error al guardar cambios" });
     }
   };
 
@@ -95,8 +121,9 @@ export default function Configuracion() {
                   </div>
                   <button
                     type="button"
-                    className={`w-11 h-6 rounded-full ${on ? "bg-blue-600" : "bg-slate-300"} relative`}
-                    onClick={() => setForm((f) => ({ ...f, notificaciones: { ...f.notificaciones, [key]: !on } }))}
+                    disabled={loading}
+                    className={`w-11 h-6 rounded-full ${on ? "bg-blue-600" : "bg-slate-300"} relative transition-colors ${loading ? "opacity-50 cursor-not-allowed" : "cursor-pointer"}`}
+                    onClick={() => toggleNotificacion(key)}
                   >
                     <span className={`absolute top-0.5 w-5 h-5 rounded-full bg-white transition-all ${on ? "right-0.5" : "left-0.5"}`} />
                   </button>

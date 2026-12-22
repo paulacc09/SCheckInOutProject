@@ -86,12 +86,26 @@ const create = async (req, res) => {
   try {
     let id = idBody != null && String(idBody).trim() !== '' ? String(idBody).trim() : null;
     if (!id) {
-      const [countRows] = await pool.execute(
-        'SELECT COUNT(*) AS c FROM dispositivos WHERE empresa_id = ?',
+      const [rows] = await pool.execute(
+        'SELECT id FROM dispositivos WHERE empresa_id = ?',
         [empresaId]
       );
-      const c = Number(countRows[0]?.c) || 0;
-      id = `DEV-${String(c + 1).padStart(3, '0')}`;
+      const existingIds = new Set(rows.map((r) => String(r.id)));
+      let maxNum = 0;
+      for (const devId of existingIds) {
+        const match = devId.match(/^DEV-(\d+)$/i);
+        if (match) {
+          const n = parseInt(match[1], 10);
+          if (n > maxNum) maxNum = n;
+        }
+      }
+      let nextNum = Math.max(maxNum + 1, rows.length + 1);
+      let candidate = `DEV-${String(nextNum).padStart(3, '0')}`;
+      while (existingIds.has(candidate)) {
+        nextNum++;
+        candidate = `DEV-${String(nextNum).padStart(3, '0')}`;
+      }
+      id = candidate;
     }
 
     const obraStr = obra != null ? String(obra).trim() : '';

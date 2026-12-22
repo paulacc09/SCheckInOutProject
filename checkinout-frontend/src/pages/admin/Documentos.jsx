@@ -8,6 +8,7 @@ import SortTh from "../../components/SortTh";
 import { paginate } from "../../services/pagination";
 import * as documentosService from "../../services/documentosService";
 import { useSortable } from "../../hooks/useSortable";
+import { useAuth } from "../../context/AuthContext";
 import api from "../../api/axios";
 
 const PAGE_SIZE = 8;
@@ -33,7 +34,9 @@ function badgeEstado(estado) {
   return { bg: "#fee2e2", color: "#991b1b" };
 }
 
-export default function Documentos() {
+export default function Documentos({ readOnly = false }) {
+  const { user } = useAuth();
+  const isReadOnly = Boolean(readOnly || user?.rol === "inspector_sst");
   const [tab, setTab] = useState("Todos");
   const [q, setQ] = useState("");
   const [estadoFiltro, setEstadoFiltro] = useState("");
@@ -255,15 +258,18 @@ export default function Documentos() {
     <>
       <TopBar
         title="Gestión de documentos del personal"
-        right={(
-          <button
-            type="button"
-            className="inline-flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium text-white bg-[#1e2a4a] hover:opacity-95"
-            onClick={abrirSubir}
-          >
-            + Subir documento
-          </button>
-        )}
+        subtitle={isReadOnly ? "Consulta de documentos y certificaciones del personal" : undefined}
+        right={
+          !isReadOnly ? (
+            <button
+              type="button"
+              className="inline-flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium text-white bg-[#1e2a4a] hover:opacity-95"
+              onClick={abrirSubir}
+            >
+              + Subir documento
+            </button>
+          ) : null
+        }
       />
       <div className="p-6 space-y-4">
         {flash && <FlashBanner type={flash.type === "error" ? "error" : "ok"} message={flash.message} onClose={() => setFlash(null)} />}
@@ -337,7 +343,7 @@ export default function Documentos() {
                     Estado
                   </SortTh>
                   <th>Archivo</th>
-                  <th>Acciones</th>
+                  {!isReadOnly && <th>Acciones</th>}
                 </tr>
               </thead>
               <tbody>
@@ -372,11 +378,13 @@ export default function Documentos() {
                           "—"
                         )}
                       </td>
-                      <td>
-                        <button type="button" className="p-1.5 rounded-lg hover:bg-slate-100" title="Editar" onClick={() => abrirEditar(d)}>
-                          <Pencil className="w-4 h-4 text-slate-600" />
-                        </button>
-                      </td>
+                      {!isReadOnly && (
+                        <td>
+                          <button type="button" className="p-1.5 rounded-lg hover:bg-slate-100" title="Editar" onClick={() => abrirEditar(d)}>
+                            <Pencil className="w-4 h-4 text-slate-600" />
+                          </button>
+                        </td>
+                      )}
                     </tr>
                   );
                 })}
@@ -388,185 +396,189 @@ export default function Documentos() {
         {sorted.length > 0 && <PaginationBar page={safePage} totalPages={totalPages} onChange={setPage} />}
       </div>
 
-      <Modal
-        open={modalOpen}
-        onClose={() => {
-          setModalOpen(false);
-          setEditFile(null);
-          if (editFileInputRef.current) editFileInputRef.current.value = "";
-        }}
-        title="Editar documento"
-        size="md"
-        footer={(
-          <>
-            <button type="button" className="btn btn-outline" onClick={() => {
+      {!isReadOnly && (
+        <>
+          <Modal
+            open={modalOpen}
+            onClose={() => {
               setModalOpen(false);
               setEditFile(null);
               if (editFileInputRef.current) editFileInputRef.current.value = "";
-            }}>
-              Cancelar
-            </button>
-            <button type="button" className="btn text-white" style={{ background: "#1e2a4a" }} disabled={saving} onClick={guardar}>
-              {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
-              Guardar cambios
-            </button>
-          </>
-        )}
-      >
-        <form className="space-y-4" onSubmit={guardar}>
-          <div>
-            <label className="label">Tipo</label>
-            <select className="select w-full" value={form.tipo} onChange={(e) => setForm((f) => ({ ...f, tipo: e.target.value }))}>
-              {tiposOpts.map((x) => (
-                <option key={x} value={x}>
-                  {x}
-                </option>
-              ))}
-            </select>
-            {formErr.tipo && <p className="text-xs text-red-600 mt-1">{formErr.tipo}</p>}
-          </div>
-          <div>
-            <label className="label">Emisión</label>
-            <input type="date" className="input w-full" value={form.emision} onChange={(e) => setForm((f) => ({ ...f, emision: e.target.value }))} />
-            {formErr.emision && <p className="text-xs text-red-600 mt-1">{formErr.emision}</p>}
-          </div>
-          <div>
-            <label className="label">Vencimiento</label>
-            <input type="date" className="input w-full" value={form.vencimiento} onChange={(e) => setForm((f) => ({ ...f, vencimiento: e.target.value }))} />
-            {formErr.vencimiento && <p className="text-xs text-red-600 mt-1">{formErr.vencimiento}</p>}
-          </div>
-          <div className="space-y-2">
-            <label className="label">Archivo actual</label>
-            <input
-              ref={editFileInputRef}
-              type="file"
-              accept=".pdf,image/*"
-              className="hidden"
-              onChange={(e) => setEditFile(e.target.files?.[0] ?? null)}
-            />
-            {editing?.archivo_url ? (
-              <div className="flex flex-col gap-2 text-sm">
-                <a
-                  href={editing.archivo_url}
-                  download
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-[#1565C0] underline font-medium"
-                >
-                  Descargar archivo actual
-                </a>
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    className="btn btn-outline text-sm py-1.5"
-                    onClick={() => editFileInputRef.current?.click()}
-                  >
-                    Reemplazar
-                  </button>
-                  {editFile ? <span className="text-slate-600">{editFile.name}</span> : null}
-                </div>
-              </div>
-            ) : (
-              <div className="text-sm text-slate-600 space-y-2">
-                <p>Sin archivo</p>
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    className="btn btn-outline text-sm py-1.5"
-                    onClick={() => editFileInputRef.current?.click()}
-                  >
-                    Reemplazar
-                  </button>
-                  {editFile ? <span className="text-slate-600">{editFile.name}</span> : null}
-                </div>
-              </div>
+            }}
+            title="Editar documento"
+            size="md"
+            footer={(
+              <>
+                <button type="button" className="btn btn-outline" onClick={() => {
+                  setModalOpen(false);
+                  setEditFile(null);
+                  if (editFileInputRef.current) editFileInputRef.current.value = "";
+                }}>
+                  Cancelar
+                </button>
+                <button type="button" className="btn text-white" style={{ background: "#1e2a4a" }} disabled={saving} onClick={guardar}>
+                  {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
+                  Guardar cambios
+                </button>
+              </>
             )}
-          </div>
-        </form>
-      </Modal>
+          >
+            <form className="space-y-4" onSubmit={guardar}>
+              <div>
+                <label className="label">Tipo</label>
+                <select className="select w-full" value={form.tipo} onChange={(e) => setForm((f) => ({ ...f, tipo: e.target.value }))}>
+                  {tiposOpts.map((x) => (
+                    <option key={x} value={x}>
+                      {x}
+                    </option>
+                  ))}
+                </select>
+                {formErr.tipo && <p className="text-xs text-red-600 mt-1">{formErr.tipo}</p>}
+              </div>
+              <div>
+                <label className="label">Emisión</label>
+                <input type="date" className="input w-full" value={form.emision} onChange={(e) => setForm((f) => ({ ...f, emision: e.target.value }))} />
+                {formErr.emision && <p className="text-xs text-red-600 mt-1">{formErr.emision}</p>}
+              </div>
+              <div>
+                <label className="label">Vencimiento</label>
+                <input type="date" className="input w-full" value={form.vencimiento} onChange={(e) => setForm((f) => ({ ...f, vencimiento: e.target.value }))} />
+                {formErr.vencimiento && <p className="text-xs text-red-600 mt-1">{formErr.vencimiento}</p>}
+              </div>
+              <div className="space-y-2">
+                <label className="label">Archivo actual</label>
+                <input
+                  ref={editFileInputRef}
+                  type="file"
+                  accept=".pdf,image/*"
+                  className="hidden"
+                  onChange={(e) => setEditFile(e.target.files?.[0] ?? null)}
+                />
+                {editing?.archivo_url ? (
+                  <div className="flex flex-col gap-2 text-sm">
+                    <a
+                      href={editing.archivo_url}
+                      download
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-[#1565C0] underline font-medium"
+                    >
+                      Descargar archivo actual
+                    </a>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        className="btn btn-outline text-sm py-1.5"
+                        onClick={() => editFileInputRef.current?.click()}
+                      >
+                        Reemplazar
+                      </button>
+                      {editFile ? <span className="text-slate-600">{editFile.name}</span> : null}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="text-sm text-slate-600 space-y-2">
+                    <p>Sin archivo</p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        className="btn btn-outline text-sm py-1.5"
+                        onClick={() => editFileInputRef.current?.click()}
+                      >
+                        Reemplazar
+                      </button>
+                      {editFile ? <span className="text-slate-600">{editFile.name}</span> : null}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </form>
+          </Modal>
 
-      <Modal
-        open={uploadModalOpen}
-        onClose={() => setUploadModalOpen(false)}
-        title="Subir documento"
-        size="md"
-        footer={(
-          <>
-            <button type="button" className="btn btn-outline" onClick={() => setUploadModalOpen(false)}>
-              Cancelar
-            </button>
-            <button type="button" className="btn text-white" style={{ background: "#1e2a4a" }} disabled={saving} onClick={guardarSubir}>
-              {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
-              Guardar
-            </button>
-          </>
-        )}
-      >
-        <form className="space-y-4" onSubmit={guardarSubir}>
-          <div>
-            <label className="label">Trabajador</label>
-            <select
-              className="select w-full"
-              value={uploadForm.trabajador_id}
-              onChange={(e) => setUploadForm((f) => ({ ...f, trabajador_id: e.target.value }))}
-            >
-              <option value="">Seleccione</option>
-              {trabajadoresOpts.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.nombre}
-                </option>
-              ))}
-            </select>
-            {uploadFormErr.trabajador_id && <p className="text-xs text-red-600 mt-1">{uploadFormErr.trabajador_id}</p>}
-          </div>
-          <div>
-            <label className="label">Tipo</label>
-            <select
-              className="select w-full"
-              value={uploadForm.tipo}
-              onChange={(e) => setUploadForm((f) => ({ ...f, tipo: e.target.value }))}
-            >
-              <option value="">Seleccione</option>
-              {tiposOpts.map((x) => (
-                <option key={x} value={x}>
-                  {x}
-                </option>
-              ))}
-            </select>
-            {uploadFormErr.tipo && <p className="text-xs text-red-600 mt-1">{uploadFormErr.tipo}</p>}
-          </div>
-          <div>
-            <label className="label">Emisión</label>
-            <input
-              type="date"
-              className="input w-full"
-              value={uploadForm.emision}
-              onChange={(e) => setUploadForm((f) => ({ ...f, emision: e.target.value }))}
-            />
-            {uploadFormErr.emision && <p className="text-xs text-red-600 mt-1">{uploadFormErr.emision}</p>}
-          </div>
-          <div>
-            <label className="label">Vencimiento</label>
-            <input
-              type="date"
-              className="input w-full"
-              value={uploadForm.vencimiento}
-              onChange={(e) => setUploadForm((f) => ({ ...f, vencimiento: e.target.value }))}
-            />
-            {uploadFormErr.vencimiento && <p className="text-xs text-red-600 mt-1">{uploadFormErr.vencimiento}</p>}
-          </div>
-          <div>
-            <label className="label">Archivo (PDF o imagen)</label>
-            <input
-              ref={uploadFileInputRef}
-              type="file"
-              accept=".pdf,image/*"
-              className="input w-full text-sm"
-              onChange={(e) => setUploadFile(e.target.files?.[0] ?? null)}
-            />
-          </div>
-        </form>
-      </Modal>
+          <Modal
+            open={uploadModalOpen}
+            onClose={() => setUploadModalOpen(false)}
+            title="Subir documento"
+            size="md"
+            footer={(
+              <>
+                <button type="button" className="btn btn-outline" onClick={() => setUploadModalOpen(false)}>
+                  Cancelar
+                </button>
+                <button type="button" className="btn text-white" style={{ background: "#1e2a4a" }} disabled={saving} onClick={guardarSubir}>
+                  {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
+                  Guardar
+                </button>
+              </>
+            )}
+          >
+            <form className="space-y-4" onSubmit={guardarSubir}>
+              <div>
+                <label className="label">Trabajador</label>
+                <select
+                  className="select w-full"
+                  value={uploadForm.trabajador_id}
+                  onChange={(e) => setUploadForm((f) => ({ ...f, trabajador_id: e.target.value }))}
+                >
+                  <option value="">Seleccione</option>
+                  {trabajadoresOpts.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.nombre}
+                    </option>
+                  ))}
+                </select>
+                {uploadFormErr.trabajador_id && <p className="text-xs text-red-600 mt-1">{uploadFormErr.trabajador_id}</p>}
+              </div>
+              <div>
+                <label className="label">Tipo</label>
+                <select
+                  className="select w-full"
+                  value={uploadForm.tipo}
+                  onChange={(e) => setUploadForm((f) => ({ ...f, tipo: e.target.value }))}
+                >
+                  <option value="">Seleccione</option>
+                  {tiposOpts.map((x) => (
+                    <option key={x} value={x}>
+                      {x}
+                    </option>
+                  ))}
+                </select>
+                {uploadFormErr.tipo && <p className="text-xs text-red-600 mt-1">{uploadFormErr.tipo}</p>}
+              </div>
+              <div>
+                <label className="label">Emisión</label>
+                <input
+                  type="date"
+                  className="input w-full"
+                  value={uploadForm.emision}
+                  onChange={(e) => setUploadForm((f) => ({ ...f, emision: e.target.value }))}
+                />
+                {uploadFormErr.emision && <p className="text-xs text-red-600 mt-1">{uploadFormErr.emision}</p>}
+              </div>
+              <div>
+                <label className="label">Vencimiento</label>
+                <input
+                  type="date"
+                  className="input w-full"
+                  value={uploadForm.vencimiento}
+                  onChange={(e) => setUploadForm((f) => ({ ...f, vencimiento: e.target.value }))}
+                />
+                {uploadFormErr.vencimiento && <p className="text-xs text-red-600 mt-1">{uploadFormErr.vencimiento}</p>}
+              </div>
+              <div>
+                <label className="label">Archivo (PDF o imagen)</label>
+                <input
+                  ref={uploadFileInputRef}
+                  type="file"
+                  accept=".pdf,image/*"
+                  className="input w-full text-sm"
+                  onChange={(e) => setUploadFile(e.target.files?.[0] ?? null)}
+                />
+              </div>
+            </form>
+          </Modal>
+        </>
+      )}
     </>
   );
 }

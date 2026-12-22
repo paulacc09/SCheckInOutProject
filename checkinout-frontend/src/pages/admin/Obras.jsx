@@ -64,6 +64,7 @@ export default function Obras() {
       const { data } = await api.get("/obras/stats");
       setStats(data.data ?? data);
     } catch {
+      // Ignorar error al cargar estadísticas
     }
   }, []);
 
@@ -115,13 +116,32 @@ export default function Obras() {
     [sorted, page]
   );
 
+  const sugerirCodigo = () => {
+    const existing = new Set(rows.map((r) => r.codigo));
+    let max = 0;
+    for (const c of existing) {
+      const m = c ? String(c).match(/^OBRA-(\d+)$/) : null;
+      if (m) {
+        const n = parseInt(m[1], 10);
+        if (n > max) max = n;
+      }
+    }
+    let next = Math.max(max + 1, rows.length + 1);
+    let code = `OBRA-${String(next).padStart(3, "0")}`;
+    while (existing.has(code)) {
+      next++;
+      code = `OBRA-${String(next).padStart(3, "0")}`;
+    }
+    return code;
+  };
+
   const openCreate = async () => {
     setEditingId(null);
     setFormErr({});
     await cargarInspectores();
     await cargarEncargados();
     setForm({
-      codigo: "",
+      codigo: sugerirCodigo(),
       nombre: "",
       ciudad: "",
       direccion: "",
@@ -314,8 +334,15 @@ export default function Obras() {
       >
         <form className="space-y-3" onSubmit={save}>
           <div>
-            <label className="label">Código de obra</label>
-            <input className="input" value={form.codigo} onChange={(e) => setForm((f) => ({ ...f, codigo: e.target.value }))} />
+            <label className="label flex items-center justify-between">
+              <span>Código de obra</span>
+              <span className="text-xs text-slate-400 font-normal">Autogenerado</span>
+            </label>
+            <input
+              className="input bg-slate-100 text-slate-600 font-mono cursor-not-allowed"
+              value={form.codigo}
+              readOnly
+            />
             {formErr.codigo && <p className="text-xs text-red-600 mt-1">{formErr.codigo}</p>}
           </div>
           <div>

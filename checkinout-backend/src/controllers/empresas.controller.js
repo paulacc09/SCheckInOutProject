@@ -116,4 +116,81 @@ const registrar = async (req, res) => {
   }
 };
 
-module.exports = { registrar };
+const obtenerNotificaciones = async (req, res) => {
+  const empresaId = req.usuario.empresa_id;
+  if (!empresaId) return error(res, 'empresa_id no disponible', 400);
+
+  try {
+    const [rows] = await db.query(
+      `SELECT notif_ausencias, notif_dispositivos, notif_reportes, notif_novedades, notif_biometria
+       FROM empresas WHERE id = ? LIMIT 1`,
+      [empresaId]
+    );
+    if (!rows.length) return error(res, 'Empresa no encontrada', 404);
+
+    const r = rows[0];
+    return success(res, {
+      ausencias: !!r.notif_ausencias,
+      dispositivos: !!r.notif_dispositivos,
+      reportes: !!r.notif_reportes,
+      novedades: !!r.notif_novedades,
+      biometria: !!r.notif_biometria,
+    });
+  } catch (err) {
+    return error(res, err.message, 500);
+  }
+};
+
+const actualizarNotificaciones = async (req, res) => {
+  const empresaId = req.usuario.empresa_id;
+  if (!empresaId) return error(res, 'empresa_id no disponible', 400);
+
+  const b = req.body || {};
+  const map = {
+    notif_ausencias: b.notif_ausencias !== undefined ? b.notif_ausencias : b.ausencias,
+    notif_dispositivos: b.notif_dispositivos !== undefined ? b.notif_dispositivos : b.dispositivos,
+    notif_reportes: b.notif_reportes !== undefined ? b.notif_reportes : b.reportes,
+    notif_novedades: b.notif_novedades !== undefined ? b.notif_novedades : b.novedades,
+    notif_biometria: b.notif_biometria !== undefined ? b.notif_biometria : b.biometria,
+  };
+
+  const fields = [];
+  const params = [];
+  for (const [col, val] of Object.entries(map)) {
+    if (val !== undefined) {
+      fields.push(`${col} = ?`);
+      params.push(val ? 1 : 0);
+    }
+  }
+
+  if (fields.length === 0) {
+    return error(res, 'No se proporcionaron valores de notificación para actualizar', 400);
+  }
+
+  try {
+    params.push(empresaId);
+    await db.query(
+      `UPDATE empresas SET ${fields.join(', ')} WHERE id = ?`,
+      params
+    );
+
+    const [rows] = await db.query(
+      `SELECT notif_ausencias, notif_dispositivos, notif_reportes, notif_novedades, notif_biometria
+       FROM empresas WHERE id = ? LIMIT 1`,
+      [empresaId]
+    );
+
+    const r = rows[0] || {};
+    return success(res, {
+      ausencias: !!r.notif_ausencias,
+      dispositivos: !!r.notif_dispositivos,
+      reportes: !!r.notif_reportes,
+      novedades: !!r.notif_novedades,
+      biometria: !!r.notif_biometria,
+    });
+  } catch (err) {
+    return error(res, err.message, 500);
+  }
+};
+
+module.exports = { registrar, obtenerNotificaciones, actualizarNotificaciones };

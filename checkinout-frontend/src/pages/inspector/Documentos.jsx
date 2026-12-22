@@ -1,21 +1,5 @@
-import TopBar from "../../components/TopBar";
-import EmptyState from "../../components/EmptyState";
+import Documentos from "../admin/Documentos";
 
-export default function Documentos() {
-  return (
-    <>
-      <TopBar
-        title="Documentos"
-        subtitle="Documentos de trabajadores en obra"
-      />
-      <div className="p-6">
-        <div className="card">
-          <EmptyState
-            title="Módulo en desarrollo"
-            message="La gestión de documentos estará disponible próximamente."
-          />
-        </div>
-      </div>
-    </>
-  );
+export default function SstDocumentos() {
+  return <Documentos readOnly={true} />;
 }

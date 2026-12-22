@@ -48,8 +48,16 @@ const obtenerRowsAusencias = async ({ fecha, obra_id, empresa_id }) => {
 };
 
 const obtenerRowsAusenciasRango = async ({ fecha_inicio, fecha_fin, obra_id, empresa_id }) => {
-  const fechaDesde = fecha_inicio || new Date().toISOString().split('T')[0];
-  const fechaHasta = fecha_fin || fechaDesde;
+  const hoy = new Date().toISOString().split('T')[0];
+  const fechaDesde = fecha_inicio || hoy;
+  // Acotar fechaHasta para nunca computar días futuros más allá de CURDATE
+  const fechaHasta = (fecha_fin && fecha_fin < hoy) ? fecha_fin : hoy;
+
+  // Si el inicio es futuro respecto a hoy, no hay ausencias transcurridas
+  if (fechaDesde > fechaHasta) {
+    return [];
+  }
+
   let query = `
       WITH RECURSIVE fechas_rango (fecha) AS (
         SELECT CAST(? AS DATE) AS fecha
@@ -64,17 +72,23 @@ const obtenerRowsAusenciasRango = async ({ fecha_inicio, fecha_fin, obra_id, emp
         t.cedula,
         COUNT(DISTINCT fr.fecha) AS total_ausencias
       FROM trabajadores t
-      ${obra_id ? "JOIN asignaciones a ON a.trabajador_id = t.id AND a.estado = 'activo' AND a.obra_id = ?" : ''}
+      ${obra_id 
+        ? "JOIN asignaciones a ON a.trabajador_id = t.id AND a.estado = 'activo' AND a.obra_id = ?" 
+        : "LEFT JOIN asignaciones a ON a.trabajador_id = t.id AND a.estado = 'activo'"}
       CROSS JOIN fechas_rango fr
       WHERE t.empresa_id = ? AND t.estado = 'activo'
-      AND NOT EXISTS (
-        SELECT 1 FROM registros_asistencia r
-        WHERE r.trabajador_id = t.id
-          AND DATE(r.timestamp) = fr.fecha
-          AND r.tipo = 'ingreso'
-          AND r.estado = 'valido'
-          ${obra_id ? 'AND r.obra_id = ?' : ''}
-      )
+        -- Excluir fines de semana (1 = Domingo, 7 = Sábado en MySQL)
+        AND DAYOFWEEK(fr.fecha) NOT IN (1, 7)
+        -- No imputar ausencias previas a la asignación o vinculación del trabajador
+        AND fr.fecha >= COALESCE(a.fecha_asignacion, DATE(t.created_at))
+        AND NOT EXISTS (
+          SELECT 1 FROM registros_asistencia r
+          WHERE r.trabajador_id = t.id
+            AND DATE(r.timestamp) = fr.fecha
+            AND r.tipo = 'ingreso'
+            AND r.estado = 'valido'
+            ${obra_id ? 'AND r.obra_id = ?' : ''}
+        )
       GROUP BY t.id, t.nombre, t.apellido, t.cedula
       HAVING total_ausencias > 0
       ORDER BY total_ausencias DESC
@@ -164,6 +178,12 @@ const horasTrabajadas = async (req, res) => {
   }
 };
 
+const esFinDeSemana = (fechaStr) => {
+  const d = new Date(`${fechaStr}T12:00:00`);
+  const day = d.getDay();
+  return day === 0 || day === 6; // 0 = Domingo, 6 = Sábado
+};
+
 const enumerarFechas = (fecha_inicio, fecha_fin) => {
   const fechas = [];
   const start = new Date(`${fecha_inicio}T12:00:00`);
@@ -201,10 +221,18 @@ const generarResumen = async (req, res) => {
       : null;
 
   try {
+    const hoy = new Date().toISOString().split('T')[0];
     const fechasRango = enumerarFechas(fecha_inicio, fecha_fin);
-    // Días calendario del rango (incluye fines de semana y festivos).
-    // Deuda técnica: no hay calendario laboral ni fecha de ingreso/retiro por trabajador.
-    const diasEnRango = fechasRango.length;
+
+    // Acotar el límite superior para el cómputo de ausencias a hoy (CURDATE):
+    // no se pueden imputar ausencias a días futuros
+    const fechaFinAusencias = fecha_fin < hoy ? fecha_fin : hoy;
+    const fechasEvaluables = (fecha_inicio <= fechaFinAusencias)
+      ? enumerarFechas(fecha_inicio, fechaFinAusencias)
+      : [];
+
+    // Días laborables transcurridos en el rango (excluye sábados y domingos)
+    const fechasLaborablesTranscurridas = fechasEvaluables.filter(f => !esFinDeSemana(f));
 
     let queryDaily = `
       SELECT
@@ -261,18 +289,22 @@ const generarResumen = async (req, res) => {
     let activosParams;
     if (obraParam != null) {
       activosQuery = `
-       SELECT DISTINCT t.id, CONCAT(t.nombre, ' ', t.apellido) AS nombre
+       SELECT DISTINCT t.id, CONCAT(t.nombre, ' ', t.apellido) AS nombre,
+              COALESCE(DATE(a.fecha_asignacion), DATE(t.created_at)) AS fecha_ingreso
        FROM trabajadores t
        JOIN asignaciones a ON a.trabajador_id = t.id AND a.estado = 'activo' AND a.obra_id = ?
        WHERE t.empresa_id = ? AND t.estado = 'activo'
        ORDER BY t.apellido, t.nombre`;
       activosParams = [obraParam, empresa_id];
     } else {
-      // Vista global: todos los trabajadores activos de la empresa (sin filtro por obra).
+      // Vista global: trabajadores activos con fecha de asignación/ingreso
       activosQuery = `
-       SELECT t.id, CONCAT(t.nombre, ' ', t.apellido) AS nombre
+       SELECT t.id, CONCAT(t.nombre, ' ', t.apellido) AS nombre,
+              COALESCE(MIN(DATE(a.fecha_asignacion)), DATE(t.created_at)) AS fecha_ingreso
        FROM trabajadores t
+       LEFT JOIN asignaciones a ON a.trabajador_id = t.id AND a.estado = 'activo'
        WHERE t.empresa_id = ? AND t.estado = 'activo'
+       GROUP BY t.id, t.nombre, t.apellido, t.created_at
        ORDER BY t.apellido, t.nombre`;
       activosParams = [empresa_id];
     }
@@ -308,7 +340,15 @@ const generarResumen = async (req, res) => {
       if (agg) {
         for (const f of agg.fechasConIngreso) diasAsistenciaGlobal.add(`${t.id}|${f}`);
       }
-      const ausencias = Math.max(0, diasEnRango - diasAsistidos);
+
+      // Días laborales esperados para este trabajador:
+      // Solo días transcurridos dentro del rango que sean >= a su fecha de asignación/ingreso
+      const fechaIngresoStr = t.fecha_ingreso ? String(t.fecha_ingreso).slice(0, 10) : null;
+      const diasEsperados = fechasLaborablesTranscurridas.filter(
+        (f) => !fechaIngresoStr || f >= fechaIngresoStr
+      ).length;
+
+      const ausencias = Math.max(0, diasEsperados - diasAsistidos);
       const horasTotales = agg ? Math.round(agg.horasTotales * 100) / 100 : 0;
       const obra =
         agg && agg.obras.size
@@ -329,9 +369,10 @@ const generarResumen = async (req, res) => {
       (acc, fecha) => acc + (asistenciaPorDia.get(fecha)?.size ?? 0),
       0
     );
+    const diasParaPromedio = fechasEvaluables.length > 0 ? fechasEvaluables.length : fechasRango.length;
     const promedioDiario =
-      fechasRango.length > 0
-        ? Math.round((sumaAsistenciaDiaria / fechasRango.length) * 100) / 100
+      diasParaPromedio > 0
+        ? Math.round((sumaAsistenciaDiaria / diasParaPromedio) * 100) / 100
         : 0;
 
     const vacio = Number(totalRegistros) === 0;

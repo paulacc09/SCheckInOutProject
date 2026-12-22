@@ -1,4 +1,4 @@
-﻿import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Plus, Search, Loader2, Pencil, AlertCircle } from "lucide-react";
 import api from "../../api/axios";
 import TopBar from "../../components/TopBar";
@@ -40,6 +40,12 @@ export default function Personal() {
   const [mostrarBiometrico, setMostrarBiometrico] = useState(false);
   const [trabajadorNuevoId, setTrabajadorNuevoId] = useState(null);
 
+  const maxFechaNacimiento = useMemo(() => {
+    const d = new Date();
+    d.setFullYear(d.getFullYear() - 18);
+    return d.toISOString().split("T")[0];
+  }, []);
+
   const validarFormulario = () => {
     const nuevosErrores = {};
     const nombreLimpio = form.nombre.trim();
@@ -71,10 +77,16 @@ export default function Personal() {
       const fechaNacimiento = new Date(`${fechaNacimientoLimpia}T00:00:00`);
       const hoy = new Date();
       hoy.setHours(0, 0, 0, 0);
+      const fechaLimite18 = new Date();
+      fechaLimite18.setFullYear(fechaLimite18.getFullYear() - 18);
+      fechaLimite18.setHours(23, 59, 59, 999);
+
       if (Number.isNaN(fechaNacimiento.getTime())) {
         nuevosErrores.fecha_nacimiento = "La fecha de nacimiento no es válida.";
       } else if (fechaNacimiento > hoy) {
         nuevosErrores.fecha_nacimiento = "La fecha de nacimiento no puede ser futura.";
+      } else if (fechaNacimiento > fechaLimite18) {
+        nuevosErrores.fecha_nacimiento = "El trabajador debe ser mayor de 18 años.";
       }
     }
     if (form.sexo && !sexosValidos.includes(form.sexo)) {
@@ -344,7 +356,13 @@ export default function Personal() {
           </div>
           <div className="sm:col-span-2">
             <label className="label">Fecha de nacimiento</label>
-            <input type="date" className="input" value={form.fecha_nacimiento} onChange={(e) => onFieldChange("fecha_nacimiento", e.target.value)} />
+            <input
+              type="date"
+              className="input"
+              max={maxFechaNacimiento}
+              value={form.fecha_nacimiento}
+              onChange={(e) => onFieldChange("fecha_nacimiento", e.target.value)}
+            />
             {errores.fecha_nacimiento && <p className="text-xs text-red-600 mt-1">{errores.fecha_nacimiento}</p>}
           </div>
           <div className="sm:col-span-2">

@@ -11,7 +11,7 @@ const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const tiposDocumentoValidos = ['CC', 'CE', 'Pasaporte', 'TI', 'PEP'];
 const sexosValidos = ['M', 'F', 'Otro'];
 
-const validarDatosTrabajador = ({ nombre, apellido, cedula, telefono, email, tipo_documento, sexo }, res) => {
+const validarDatosTrabajador = ({ nombre, apellido, cedula, telefono, email, tipo_documento, sexo, fecha_nacimiento }, res) => {
   const nombreLimpio = String(nombre || '').trim();
   const apellidoLimpio = String(apellido || '').trim();
   const cedulaLimpia = String(cedula || '').trim();
@@ -47,6 +47,24 @@ const validarDatosTrabajador = ({ nombre, apellido, cedula, telefono, email, tip
   if (sexoLimpio && !sexosValidos.includes(sexoLimpio)) {
     error(res, 'El sexo es inválido. Debe ser M, F u Otro.', 400);
     return false;
+  }
+  if (fecha_nacimiento) {
+    const fechaLimpia = String(fecha_nacimiento).trim();
+    const fechaNac = new Date(fechaLimpia.includes('T') ? fechaLimpia : `${fechaLimpia}T00:00:00`);
+    if (isNaN(fechaNac.getTime())) {
+      error(res, 'La fecha de nacimiento no es válida', 400);
+      return false;
+    }
+    const hoy = new Date();
+    let edad = hoy.getFullYear() - fechaNac.getFullYear();
+    const mesDiff = hoy.getMonth() - fechaNac.getMonth();
+    if (mesDiff < 0 || (mesDiff === 0 && hoy.getDate() < fechaNac.getDate())) {
+      edad--;
+    }
+    if (edad < 18) {
+      error(res, 'El trabajador debe ser mayor de 18 años', 400);
+      return false;
+    }
   }
   return true;
 };
@@ -178,7 +196,7 @@ const crear = async (req, res) => {
   if (!nombre || !apellido || !cedula) {
     return error(res, 'nombre, apellido y cedula son requeridos');
   }
-  if (!validarDatosTrabajador({ nombre, apellido, cedula, telefono, email, tipo_documento, sexo }, res)) return;
+  if (!validarDatosTrabajador({ nombre, apellido, cedula, telefono, email, tipo_documento, sexo, fecha_nacimiento }, res)) return;
   try {
     const tipoDocumentoFinal = tipo_documento || 'CC';
     const fechaNacimientoSanitized = sanitizeOptional(fecha_nacimiento);
@@ -202,7 +220,7 @@ const crear = async (req, res) => {
 
 const actualizar = async (req, res) => {
   const { nombre, apellido, tipo_documento, cedula, fecha_nacimiento, sexo, telefono, email, subcargo_id, estado, obra_id } = req.body;
-  if (!validarDatosTrabajador({ nombre, apellido, cedula, telefono, email, tipo_documento, sexo }, res)) return;
+  if (!validarDatosTrabajador({ nombre, apellido, cedula, telefono, email, tipo_documento, sexo, fecha_nacimiento }, res)) return;
   try {
     const tipoDocumentoFinal = tipo_documento || 'CC';
     const fechaNacimientoSanitized = sanitizeOptional(fecha_nacimiento);
@@ -231,7 +249,7 @@ const actualizar = async (req, res) => {
     await asignarObraSiCorresponde({ trabajadorId: req.params.id, obraId: obra_id });
 
     try {
-      const nombreEditor = await obtenerNombreCompleto(req.usuario.id);
+      const nombreEditor = await obtenerNombreCompleto(req.usuario, 'Inspector');
       const [admins] = await db.query(
         `SELECT id FROM usuarios WHERE rol = 'administrador' AND empresa_id = ?`,
         [req.usuario.empresa_id]

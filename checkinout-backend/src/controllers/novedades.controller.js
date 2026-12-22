@@ -74,7 +74,7 @@ const crear = async (req, res) => {
       ]
     );
 
-    const nombreReportador = await obtenerNombreCompleto(req.usuario.id);
+    const nombreReportador = await obtenerNombreCompleto(req.usuario, 'Usuario');
 
     try {
       const [admins] = await db.query(
@@ -150,7 +150,7 @@ const resolver = async (req, res) => {
       );
       if (filas.length) {
         const { reportado_por, tipo: tipo_novedad } = filas[0];
-        const nombreResolutor = await obtenerNombreCompleto(req.usuario.id);
+        const nombreResolutor = await obtenerNombreCompleto(req.usuario, 'Administrador');
         await crearNotificacion({
           empresa_id: req.usuario.empresa_id,
           usuario_destino_id: reportado_por,

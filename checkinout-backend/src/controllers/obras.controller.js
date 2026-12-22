@@ -112,11 +112,41 @@ const obtener = async (req, res) => {
   }
 };
 
+const generarCodigoObra = async (empresaId) => {
+  const [rows] = await db.query(
+    'SELECT codigo FROM obras WHERE empresa_id = ?',
+    [empresaId]
+  );
+  const existingCodes = new Set(rows.map((r) => r.codigo));
+  let maxNum = 0;
+  for (const c of existingCodes) {
+    const match = c ? String(c).match(/^OBRA-(\d+)$/) : null;
+    if (match) {
+      const n = parseInt(match[1], 10);
+      if (n > maxNum) maxNum = n;
+    }
+  }
+  let nextNum = Math.max(maxNum + 1, rows.length + 1);
+  let candidate = `OBRA-${String(nextNum).padStart(3, '0')}`;
+  while (existingCodes.has(candidate)) {
+    nextNum++;
+    candidate = `OBRA-${String(nextNum).padStart(3, '0')}`;
+  }
+  return candidate;
+};
+
 const crear = async (req, res) => {
-  const { codigo, nombre, ciudad, direccion, fecha_inicio, fecha_fin, responsable_sst_id, encargado_id, id_dispositivo } = req.body;
-  if (!codigo || !nombre) return error(res, 'codigo y nombre son requeridos');
-  if (!validarDatosObra({ codigo, nombre, ciudad, direccion, fecha_inicio, fecha_fin }, res)) return;
+  let { codigo, nombre, ciudad, direccion, fecha_inicio, fecha_fin, responsable_sst_id, encargado_id, id_dispositivo } = req.body;
   try {
+    let codigoLimpio = String(codigo || '').trim();
+    if (!codigoLimpio) {
+      codigoLimpio = await generarCodigoObra(req.usuario.empresa_id);
+    }
+    codigo = codigoLimpio;
+
+    if (!nombre || !String(nombre).trim()) return error(res, 'nombre es requerido', 400);
+    if (!validarDatosObra({ codigo, nombre, ciudad, direccion, fecha_inicio, fecha_fin }, res)) return;
+
     const ciudadSanitized = sanitizeOptional(ciudad);
     const direccionSanitized = sanitizeOptional(direccion);
     const fechaInicioSanitized = sanitizeOptional(fecha_inicio);
@@ -141,7 +171,7 @@ const crear = async (req, res) => {
         idDispositivoSanitized
       ]
     );
-    return success(res, { id: result.insertId }, 201);
+    return success(res, { id: result.insertId, codigo }, 201);
   } catch (err) {
     return error(res, err.message, 500);
   }
@@ -201,19 +231,57 @@ const cambiarEstado = async (req, res) => {
 
 const stats = async (req, res) => {
   try {
-    const [[{ trabajadoresActivos }]] = await db.query(
-      "SELECT COUNT(*) AS trabajadoresActivos FROM trabajadores WHERE empresa_id = ? AND estado = 'activo'",
-      [req.usuario.empresa_id]
-    );
-    const [[{ asistenciaHoy }]] = await db.query(
-      "SELECT COUNT(*) AS asistenciaHoy FROM registros_asistencia WHERE obra_id IN (SELECT id FROM obras WHERE empresa_id = ?) AND DATE(timestamp) = CURDATE()",
-      [req.usuario.empresa_id]
-    );
-    const [[{ pendientes }]] = await db.query(
-      "SELECT COUNT(*) AS pendientes FROM novedades WHERE empresa_id = ? AND estado = 'pendiente'",
-      [req.usuario.empresa_id]
-    );
-    return success(res, { trabajadoresActivos, asistenciaHoy, pendientes });
+    const { obra_id } = req.query;
+    const empresaId = req.usuario.empresa_id;
+    const obraParam = obra_id && String(obra_id).trim() !== '' ? Number(obra_id) : null;
+
+    let sqlTrabajadores = `
+      SELECT COUNT(DISTINCT t.id) AS trabajadoresActivos 
+      FROM trabajadores t
+      JOIN asignaciones a ON a.trabajador_id = t.id AND a.estado = 'activo'
+      JOIN obras o ON o.id = a.obra_id AND o.estado = 'activa'
+      WHERE t.empresa_id = ? AND t.estado = 'activo'
+    `;
+    const paramsTrab = [empresaId];
+    if (obraParam != null) {
+      sqlTrabajadores += ' AND a.obra_id = ?';
+      paramsTrab.push(obraParam);
+    }
+    const [[{ trabajadoresActivos }]] = await db.query(sqlTrabajadores, paramsTrab);
+
+    let sqlAsistencia = `
+      SELECT COUNT(DISTINCT r.trabajador_id) AS asistenciaHoy 
+      FROM registros_asistencia r
+      JOIN obras o ON o.id = r.obra_id
+      WHERE o.empresa_id = ? 
+        AND DATE(r.timestamp) = CURDATE() 
+        AND r.tipo = 'ingreso' 
+        AND r.estado = 'valido'
+    `;
+    const paramsAsis = [empresaId];
+    if (obraParam != null) {
+      sqlAsistencia += ' AND r.obra_id = ?';
+      paramsAsis.push(obraParam);
+    }
+    const [[{ asistenciaHoy }]] = await db.query(sqlAsistencia, paramsAsis);
+
+    let sqlPendientes = `
+      SELECT COUNT(*) AS pendientes 
+      FROM novedades 
+      WHERE empresa_id = ? AND estado = 'pendiente'
+    `;
+    const paramsPend = [empresaId];
+    if (obraParam != null) {
+      sqlPendientes += ' AND obra_id = ?';
+      paramsPend.push(obraParam);
+    }
+    const [[{ pendientes }]] = await db.query(sqlPendientes, paramsPend);
+
+    return success(res, {
+      trabajadoresActivos: Number(trabajadoresActivos) || 0,
+      asistenciaHoy: Number(asistenciaHoy) || 0,
+      pendientes: Number(pendientes) || 0,
+    });
   } catch (err) {
     return error(res, err.message, 500);
   }

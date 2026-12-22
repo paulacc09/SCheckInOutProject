@@ -48,9 +48,13 @@ export default function Traspasos() {
   });
 
   const cargar = async () => {
-    const { data } = await api.get("/traspasos");
-    const rows = data.data || data || [];
-    setTraspasos(Array.isArray(rows) ? rows : []);
+    try {
+      const { data } = await api.get("/traspasos");
+      const rows = data?.data ?? data ?? [];
+      setTraspasos(Array.isArray(rows) ? rows : []);
+    } catch (err) {
+      console.error("Error al recargar traspasos:", err);
+    }
   };
 
   const abrirModal = () => {
@@ -106,18 +110,49 @@ export default function Traspasos() {
       setLoading(true);
       setError("");
       try {
-        const [trRes, tbRes, obRes] = await Promise.all([
+        const [trResult, tbResult, obResult] = await Promise.allSettled([
           api.get("/traspasos"),
           api.get("/trabajadores"),
           api.get("/obras", { params: { todas: "1" } }),
         ]);
+
         if (!alive) return;
-        const tr = trRes.data.data || trRes.data;
-        const tb = tbRes.data.trabajadores || tbRes.data.data || tbRes.data;
-        const ob = obRes.data.obras || obRes.data.data || obRes.data;
-        setTraspasos(Array.isArray(tr) ? tr : []);
-        setTrabajadores(Array.isArray(tb) ? tb : []);
-        setObras(Array.isArray(ob) ? ob : []);
+
+        if (trResult.status === "fulfilled") {
+          const res = trResult.value?.data;
+          const tr = res?.data ?? res ?? [];
+          setTraspasos(Array.isArray(tr) ? tr : []);
+        } else {
+          console.warn("No se pudieron cargar traspasos:", trResult.reason);
+          setTraspasos([]);
+        }
+
+        if (tbResult.status === "fulfilled") {
+          const res = tbResult.value?.data;
+          const tb = res?.trabajadores ?? res?.data ?? res ?? [];
+          setTrabajadores(Array.isArray(tb) ? tb : []);
+        } else {
+          console.warn("No se pudieron cargar trabajadores:", tbResult.reason);
+          setTrabajadores([]);
+        }
+
+        if (obResult.status === "fulfilled") {
+          const res = obResult.value?.data;
+          const ob = res?.obras ?? res?.data ?? res ?? [];
+          setObras(Array.isArray(ob) ? ob : []);
+        } else {
+          console.warn("No se pudieron cargar obras:", obResult.reason);
+          setObras([]);
+        }
+
+        // Si fallaron las 3 llamadas críticas, reportar error global
+        if (
+          trResult.status === "rejected" &&
+          tbResult.status === "rejected" &&
+          obResult.status === "rejected"
+        ) {
+          setError("No se pudo conectar con el servidor para cargar los datos.");
+        }
       } catch (err) {
         if (!alive) return;
         setError(err.response?.data?.message || err.response?.data?.mensaje || err.message || "Error al cargar");

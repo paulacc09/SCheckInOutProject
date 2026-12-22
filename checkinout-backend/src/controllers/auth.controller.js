@@ -31,18 +31,12 @@ const login = async (req, res) => {
     if (usuario.intentos_fallidos >= 5)
       return error(res, 'Cuenta bloqueada. Contacta al administrador', 403);
 
-    console.log("BODY:", req.body);
-      console.log("PASSWORD RECIBIDA:", `"${password}"`);
-      console.log("HASH BD:", usuario.password_hash);
-
       const passwordLimpia = password.trim();
 
       const passwordValida = await bcrypt.compare(
         passwordLimpia,
         usuario.password_hash
       );
-
-console.log("RESULTADO COMPARE:", passwordValida);
     if (!passwordValida) {
       await pool.execute(
         `UPDATE usuarios SET intentos_fallidos = intentos_fallidos + 1 WHERE id = ?`,
@@ -59,6 +53,8 @@ console.log("RESULTADO COMPARE:", passwordValida);
     const token = jwt.sign(
       {
         id: usuario.id,
+        nombre: usuario.nombre || '',
+        apellido: usuario.apellido || '',
         email: usuario.email,
         rol: usuario.rol,
         empresa_id: usuario.empresa_id
@@ -168,6 +164,8 @@ const googleCallback = async (req, res) => {
     const token = jwt.sign(
       {
         id: usuario.id,
+        nombre: usuario.nombre || '',
+        apellido: usuario.apellido || '',
         email: usuario.email,
         rol: usuario.rol,
         empresa_id: usuario.empresa_id
