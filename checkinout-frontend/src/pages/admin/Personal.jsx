@@ -59,7 +59,7 @@ export default function Personal() {
     nombre: "", apellido: "", cedula: "", telefono: "",
     email: "", contacto_emergencia_nombre: "", contacto_emergencia_celular: "",
     subcargo_id: "", rol_sistema: "trabajador", password: "", estado: "activo",
-    tipo_documento: "CC", fecha_nacimiento: "", sexo: "", obra_id: "",
+    tipo_documento: "CC", fecha_nacimiento: "", fecha_ingreso: "", fecha_retiro: "", sexo: "", obra_id: "",
   });
   const [mostrarBiometrico, setMostrarBiometrico] = useState(false);
   const [trabajadorNuevoId, setTrabajadorNuevoId] = useState(null);
@@ -139,6 +139,14 @@ export default function Personal() {
         nuevosErrores.password = "La contraseña debe tener mínimo 8 caracteres.";
       }
     }
+    const fechaIngresoLimpia = (form.fecha_ingreso || "").trim();
+    const fechaRetiroLimpia = (form.fecha_retiro || "").trim();
+    if (!fechaIngresoLimpia) {
+      nuevosErrores.fecha_ingreso = "La fecha de ingreso es obligatoria.";
+    }
+    if (fechaRetiroLimpia && fechaIngresoLimpia && fechaRetiroLimpia < fechaIngresoLimpia) {
+      nuevosErrores.fecha_retiro = "La fecha de retiro debe ser igual o posterior a la fecha de ingreso.";
+    }
 
     return nuevosErrores;
   };
@@ -187,7 +195,7 @@ export default function Personal() {
       nombre: "", apellido: "", cedula: "", telefono: "", email: "",
       contacto_emergencia_nombre: "", contacto_emergencia_celular: "",
       subcargo_id: "", rol_sistema: "trabajador", password: "", estado: "activo", tipo_documento: "CC",
-      fecha_nacimiento: "", sexo: "", obra_id: "",
+      fecha_nacimiento: "", fecha_ingreso: "", fecha_retiro: "", sexo: "", obra_id: "",
     });
     setOpenModal(true);
   };
@@ -204,6 +212,8 @@ export default function Personal() {
       estado: t.estado || "activo",
       tipo_documento: t.tipo_documento || "CC",
       fecha_nacimiento: t.fecha_nacimiento ? String(t.fecha_nacimiento).slice(0, 10) : "",
+      fecha_ingreso: t.fecha_ingreso ? String(t.fecha_ingreso).slice(0, 10) : "",
+      fecha_retiro: t.fecha_retiro ? String(t.fecha_retiro).slice(0, 10) : "",
       sexo: t.sexo || "",
       obra_id: t.obra_id || "",
     });
@@ -529,6 +539,28 @@ export default function Personal() {
             </select>
             {errores.sexo && <p className="text-xs text-red-600 mt-1">{errores.sexo}</p>}
           </div>
+          <div className="sm:col-span-3">
+            <label className="label">Fecha de ingreso <span className="text-red-500">*</span></label>
+            <input
+              type="date"
+              className="input"
+              required
+              value={form.fecha_ingreso}
+              onChange={(e) => onFieldChange("fecha_ingreso", e.target.value)}
+            />
+            {errores.fecha_ingreso && <p className="text-xs text-red-600 mt-1">{errores.fecha_ingreso}</p>}
+          </div>
+          <div className="sm:col-span-3">
+            <label className="label">Fecha de retiro (opcional)</label>
+            <input
+              type="date"
+              className="input"
+              min={form.fecha_ingreso || undefined}
+              value={form.fecha_retiro}
+              onChange={(e) => onFieldChange("fecha_retiro", e.target.value)}
+            />
+            {errores.fecha_retiro && <p className="text-xs text-red-600 mt-1">{errores.fecha_retiro}</p>}
+          </div>
           <div className="sm:col-span-6">
             <label className="label">Correo</label>
             <input type="email" className="input" value={form.email} onChange={(e) => onFieldChange("email", e.target.value)} />
@@ -643,6 +675,8 @@ export default function Personal() {
               <div><span className="text-slate-500 block text-xs">Obra</span><span>{viewing.obra_nombre || "—"}</span></div>
               <div><span className="text-slate-500 block text-xs">Fecha de nacimiento</span><span>{viewing.fecha_nacimiento ? String(viewing.fecha_nacimiento).slice(0, 10) : "—"}</span></div>
               <div><span className="text-slate-500 block text-xs">Sexo</span><span>{viewing.sexo || "—"}</span></div>
+              <div><span className="text-slate-500 block text-xs">Fecha de ingreso</span><span>{viewing.fecha_ingreso ? String(viewing.fecha_ingreso).slice(0, 10) : "—"}</span></div>
+              <div><span className="text-slate-500 block text-xs">Fecha de retiro</span><span>{viewing.fecha_retiro ? String(viewing.fecha_retiro).slice(0, 10) : "—"}</span></div>
             </div>
             <div className="pt-3 border-t border-slate-100">
               <p className="text-xs font-semibold uppercase tracking-wide text-slate-500 mb-2">Contacto de emergencia</p>
@@ -685,7 +719,7 @@ export default function Personal() {
           <div className="rounded-lg bg-slate-50 border border-slate-200 p-3 text-xs text-slate-600 flex items-start gap-2">
             <FileSpreadsheet className="w-4 h-4 text-primary shrink-0 mt-0.5" />
             <div>
-              Usa únicamente la plantilla oficial (<strong>Descargar Plantilla</strong>). Debe conservar exactamente sus 13 columnas; si faltan o sobran columnas, el archivo será rechazado.
+              Usa únicamente la plantilla oficial (<strong>Descargar Plantilla</strong>). Debe conservar exactamente sus 15 columnas; si faltan o sobran columnas, el archivo será rechazado.
             </div>
           </div>
 

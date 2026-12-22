@@ -83,6 +83,20 @@ async function runMigrations(executor) {
     );
   }
 
+  if (!(await hasColumn(executor, 'trabajadores', 'fecha_ingreso'))) {
+    await executor.query(
+      `ALTER TABLE trabajadores
+       ADD COLUMN fecha_ingreso DATE NULL AFTER fecha_nacimiento`
+    );
+  }
+
+  if (!(await hasColumn(executor, 'trabajadores', 'fecha_retiro'))) {
+    await executor.query(
+      `ALTER TABLE trabajadores
+       ADD COLUMN fecha_retiro DATE NULL AFTER fecha_ingreso`
+    );
+  }
+
   // Sincronizar usuarios existentes hacia trabajadores (idempotente)
   await executor.query(`
     UPDATE trabajadores t

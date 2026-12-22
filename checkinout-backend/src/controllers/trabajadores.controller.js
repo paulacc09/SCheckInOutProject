@@ -19,6 +19,19 @@ const tiposDocumentoValidos = ['CC', 'CE', 'Pasaporte', 'TI', 'PEP'];
 const sexosValidos = ['M', 'F', 'Otro'];
 const ROLES_SISTEMA = ['trabajador', 'encargado', 'inspector_sst', 'administrador'];
 const ROLES_PLATAFORMA = ['encargado', 'inspector_sst', 'administrador'];
+const fechaIsoRegex = /^\d{4}-\d{2}-\d{2}$/;
+
+const esFechaValidaIso = (valor) => {
+  if (!fechaIsoRegex.test(valor)) return false;
+  const [y, m, d] = valor.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return (
+    !Number.isNaN(dt.getTime()) &&
+    dt.getUTCFullYear() === y &&
+    dt.getUTCMonth() === m - 1 &&
+    dt.getUTCDate() === d
+  );
+};
 
 const validarCamposTrabajador = ({
   nombre,
@@ -29,6 +42,9 @@ const validarCamposTrabajador = ({
   tipo_documento,
   sexo,
   fecha_nacimiento,
+  fecha_ingreso,
+  fecha_retiro,
+  requiereFechaIngreso = false,
   contacto_emergencia_nombre,
   contacto_emergencia_celular,
   rol_sistema,
@@ -93,6 +109,22 @@ const validarCamposTrabajador = ({
     }
     if (edad < 18) {
       return 'El trabajador debe ser mayor de 18 años';
+    }
+  }
+  const fechaIngresoLimpia = fecha_ingreso ? String(fecha_ingreso).trim().slice(0, 10) : '';
+  const fechaRetiroLimpia = fecha_retiro ? String(fecha_retiro).trim().slice(0, 10) : '';
+  if (requiereFechaIngreso && !fechaIngresoLimpia) {
+    return 'La fecha de ingreso es obligatoria.';
+  }
+  if (fechaIngresoLimpia && !esFechaValidaIso(fechaIngresoLimpia)) {
+    return 'La fecha de ingreso debe tener formato válido YYYY-MM-DD.';
+  }
+  if (fechaRetiroLimpia) {
+    if (!esFechaValidaIso(fechaRetiroLimpia)) {
+      return 'La fecha de retiro debe tener formato válido YYYY-MM-DD.';
+    }
+    if (fechaIngresoLimpia && fechaRetiroLimpia < fechaIngresoLimpia) {
+      return 'La fecha de retiro debe ser igual o posterior a la fecha de ingreso.';
     }
   }
   if (contactoNombreLimpio && (contactoNombreLimpio.length < 2 || contactoNombreLimpio.length > 150)) {
@@ -190,7 +222,8 @@ const listar = async (req, res) => {
     `;
 
     const selectFields = `
-      SELECT t.id, t.empresa_id, t.usuario_id, t.nombre, t.apellido, t.tipo_documento, t.cedula, t.fecha_nacimiento, t.sexo,
+      SELECT t.id, t.empresa_id, t.usuario_id, t.nombre, t.apellido, t.tipo_documento, t.cedula,
+             t.fecha_nacimiento, t.fecha_ingreso, t.fecha_retiro, t.sexo,
              t.telefono, t.email, t.contacto_emergencia_nombre, t.contacto_emergencia_celular,
              t.subcargo_id, COALESCE(u.rol, t.rol_sistema, 'trabajador') AS rol_sistema,
              t.estado, t.created_at, t.updated_at,
@@ -227,7 +260,8 @@ const listar = async (req, res) => {
 const obtener = async (req, res) => {
   try {
     const [rows] = await db.query(`
-      SELECT t.id, t.empresa_id, t.usuario_id, t.nombre, t.apellido, t.tipo_documento, t.cedula, t.fecha_nacimiento, t.sexo,
+      SELECT t.id, t.empresa_id, t.usuario_id, t.nombre, t.apellido, t.tipo_documento, t.cedula,
+             t.fecha_nacimiento, t.fecha_ingreso, t.fecha_retiro, t.sexo,
              t.telefono, t.email, t.contacto_emergencia_nombre, t.contacto_emergencia_celular,
              t.subcargo_id, COALESCE(u.rol, t.rol_sistema, 'trabajador') AS rol_sistema,
              t.estado, t.created_at, t.updated_at,
@@ -254,6 +288,8 @@ const crear = async (req, res) => {
     tipo_documento,
     cedula,
     fecha_nacimiento,
+    fecha_ingreso,
+    fecha_retiro,
     sexo,
     telefono,
     email,
@@ -277,6 +313,9 @@ const crear = async (req, res) => {
     tipo_documento,
     sexo,
     fecha_nacimiento,
+    fecha_ingreso,
+    fecha_retiro,
+    requiereFechaIngreso: true,
     contacto_emergencia_nombre,
     contacto_emergencia_celular,
     rol_sistema: rolFinal,
@@ -290,6 +329,10 @@ const crear = async (req, res) => {
 
     const tipoDocumentoFinal = tipo_documento || 'CC';
     const fechaNacimientoSanitized = sanitizeOptional(fecha_nacimiento);
+    const fechaIngresoSanitized = String(fecha_ingreso).trim().slice(0, 10);
+    const fechaRetiroSanitized = sanitizeOptional(
+      fecha_retiro ? String(fecha_retiro).trim().slice(0, 10) : ''
+    );
     const sexoSanitized = sanitizeOptional(sexo);
     const telefonoSanitized = sanitizeOptional(telefono ? String(telefono).trim() : '');
     const emailSanitized = sanitizeOptional(email ? String(email).trim() : '');
@@ -340,8 +383,8 @@ const crear = async (req, res) => {
     }
 
     const [result] = await conn.query(
-      `INSERT INTO trabajadores (empresa_id, usuario_id, nombre, apellido, tipo_documento, cedula, fecha_nacimiento, sexo, telefono, email, contacto_emergencia_nombre, contacto_emergencia_celular, subcargo_id, rol_sistema)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO trabajadores (empresa_id, usuario_id, nombre, apellido, tipo_documento, cedula, fecha_nacimiento, fecha_ingreso, fecha_retiro, sexo, telefono, email, contacto_emergencia_nombre, contacto_emergencia_celular, subcargo_id, rol_sistema)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         req.usuario.empresa_id,
         usuarioId,
@@ -350,6 +393,8 @@ const crear = async (req, res) => {
         tipoDocumentoFinal,
         String(cedula).trim(),
         fechaNacimientoSanitized,
+        fechaIngresoSanitized,
+        fechaRetiroSanitized,
         sexoSanitized,
         telefonoSanitized,
         emailSanitized,
@@ -389,6 +434,8 @@ const actualizar = async (req, res) => {
     tipo_documento,
     cedula,
     fecha_nacimiento,
+    fecha_ingreso,
+    fecha_retiro,
     sexo,
     telefono,
     email,
@@ -410,6 +457,9 @@ const actualizar = async (req, res) => {
     tipo_documento,
     sexo,
     fecha_nacimiento,
+    fecha_ingreso,
+    fecha_retiro,
+    requiereFechaIngreso: fecha_ingreso !== undefined,
     contacto_emergencia_nombre,
     contacto_emergencia_celular,
     rol_sistema: rolSolicitado || 'trabajador',
@@ -423,6 +473,12 @@ const actualizar = async (req, res) => {
 
     const tipoDocumentoFinal = tipo_documento || 'CC';
     const fechaNacimientoSanitized = sanitizeOptional(fecha_nacimiento);
+    const fechaIngresoSanitized = fecha_ingreso !== undefined
+      ? sanitizeOptional(String(fecha_ingreso).trim().slice(0, 10))
+      : undefined;
+    const fechaRetiroSanitized = fecha_retiro !== undefined
+      ? sanitizeOptional(fecha_retiro ? String(fecha_retiro).trim().slice(0, 10) : '')
+      : undefined;
     const sexoSanitized = sanitizeOptional(sexo);
     const telefonoSanitized = sanitizeOptional(telefono ? String(telefono).trim() : '');
     const emailSanitized = sanitizeOptional(email ? String(email).trim() : '');
@@ -437,7 +493,7 @@ const actualizar = async (req, res) => {
     const estadoSanitized = (estado || 'activo').toLowerCase();
 
     const [rows] = await conn.query(
-      `SELECT id, estado, usuario_id, rol_sistema FROM trabajadores WHERE id=? AND empresa_id=? FOR UPDATE`,
+      `SELECT id, estado, usuario_id, rol_sistema, fecha_ingreso, fecha_retiro FROM trabajadores WHERE id=? AND empresa_id=? FOR UPDATE`,
       [req.params.id, req.usuario.empresa_id]
     );
     if (!rows.length) {
@@ -446,6 +502,8 @@ const actualizar = async (req, res) => {
     }
 
     const actual = rows[0];
+    const fechaIngresoFinal = fechaIngresoSanitized !== undefined ? fechaIngresoSanitized : actual.fecha_ingreso;
+    const fechaRetiroFinal = fechaRetiroSanitized !== undefined ? fechaRetiroSanitized : actual.fecha_retiro;
     const estadoFinal = ['activo', 'inactivo'].includes(estadoSanitized)
       ? estadoSanitized
       : actual.estado;
@@ -564,7 +622,7 @@ const actualizar = async (req, res) => {
     }
 
     const [result] = await conn.query(
-      `UPDATE trabajadores SET usuario_id=?, nombre=?, apellido=?, tipo_documento=?, cedula=?, fecha_nacimiento=?, sexo=?, telefono=?, email=?, contacto_emergencia_nombre=?, contacto_emergencia_celular=?, subcargo_id=?, rol_sistema=?, estado=?
+      `UPDATE trabajadores SET usuario_id=?, nombre=?, apellido=?, tipo_documento=?, cedula=?, fecha_nacimiento=?, fecha_ingreso=?, fecha_retiro=?, sexo=?, telefono=?, email=?, contacto_emergencia_nombre=?, contacto_emergencia_celular=?, subcargo_id=?, rol_sistema=?, estado=?
        WHERE id=? AND empresa_id=?`,
       [
         usuarioId,
@@ -573,6 +631,8 @@ const actualizar = async (req, res) => {
         tipoDocumentoFinal,
         String(cedula).trim(),
         fechaNacimientoSanitized,
+        fechaIngresoFinal,
+        fechaRetiroFinal,
         sexoSanitized,
         telefonoSanitized,
         emailSanitized,
@@ -806,6 +866,9 @@ const importarExcel = async (req, res) => {
         tipo_documento: tipoDocFinal,
         sexo: fila.sexo,
         fecha_nacimiento: fila.fecha_nacimiento,
+        fecha_ingreso: fila.fecha_ingreso,
+        fecha_retiro: fila.fecha_retiro,
+        requiereFechaIngreso: true,
         contacto_emergencia_nombre: fila.contacto_emergencia_nombre,
         contacto_emergencia_celular: fila.contacto_emergencia_celular,
         rol_sistema: rolFinal,
@@ -916,8 +979,8 @@ const importarExcel = async (req, res) => {
         }
 
         const [trabRes] = await conn.query(
-          `INSERT INTO trabajadores (empresa_id, usuario_id, nombre, apellido, tipo_documento, cedula, fecha_nacimiento, sexo, telefono, email, contacto_emergencia_nombre, contacto_emergencia_celular, subcargo_id, rol_sistema)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO trabajadores (empresa_id, usuario_id, nombre, apellido, tipo_documento, cedula, fecha_nacimiento, fecha_ingreso, fecha_retiro, sexo, telefono, email, contacto_emergencia_nombre, contacto_emergencia_celular, subcargo_id, rol_sistema)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             empresaId,
             usuarioId,
@@ -926,6 +989,8 @@ const importarExcel = async (req, res) => {
             tipoDocFinal,
             cedulaLimpia,
             sanitizeOptional(fila.fecha_nacimiento),
+            String(fila.fecha_ingreso).trim().slice(0, 10),
+            sanitizeOptional(fila.fecha_retiro ? String(fila.fecha_retiro).trim().slice(0, 10) : ''),
             sanitizeOptional(fila.sexo),
             telefonoSanitized,
             emailSanitized,

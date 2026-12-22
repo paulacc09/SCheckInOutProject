@@ -119,7 +119,8 @@ describe('SCheckInOut Backend Smoke Tests', () => {
         nombre: 'Carlos',
         apellido: 'Perez',
         cedula: '1000200300',
-        fecha_nacimiento: fechaMenor
+        fecha_nacimiento: fechaMenor,
+        fecha_ingreso: '2025-01-15'
       })
     });
 
@@ -146,6 +147,7 @@ describe('SCheckInOut Backend Smoke Tests', () => {
         nombre: 'Carlos',
         apellido: 'Perez',
         cedula: '1000200300',
+        fecha_ingreso: '2025-01-15',
         contacto_emergencia_nombre: 'A'
       })
     });
@@ -164,6 +166,7 @@ describe('SCheckInOut Backend Smoke Tests', () => {
         nombre: 'Carlos',
         apellido: 'Perez',
         cedula: '1000200300',
+        fecha_ingreso: '2025-01-15',
         contacto_emergencia_nombre: 'Maria Perez',
         contacto_emergencia_celular: '123-abc'
       })
@@ -222,6 +225,7 @@ describe('SCheckInOut Backend Smoke Tests', () => {
         nombre: 'Carlos',
         apellido: 'Perez',
         cedula: '1000200300',
+        fecha_ingreso: '2025-01-15',
         rol_sistema: 'superadmin'
       })
     });
@@ -240,6 +244,7 @@ describe('SCheckInOut Backend Smoke Tests', () => {
         nombre: 'Carlos',
         apellido: 'Perez',
         cedula: '1000200300',
+        fecha_ingreso: '2025-01-15',
         rol_sistema: 'encargado'
       })
     });
@@ -257,6 +262,8 @@ describe('SCheckInOut Backend Smoke Tests', () => {
     assert.equal(parsedOk.filas.length, 1);
     assert.equal(parsedOk.filas[0].nombre, 'Juan');
     assert.equal(parsedOk.filas[0].fecha_nacimiento, '1992-05-14');
+    assert.equal(parsedOk.filas[0].fecha_ingreso, '2025-02-01');
+    assert.equal(parsedOk.filas[0].fecha_retiro, '');
 
     // Plantilla con columna extra debe ser rechazada
     const badWb = new ExcelJS.Workbook();
@@ -331,5 +338,49 @@ describe('SCheckInOut Backend Smoke Tests', () => {
     const docBody = await docRes.json();
     assert.equal(docBody.ok, false);
     assert.match(docBody.message, /tipo debe ser ingreso o salida/i);
+  });
+
+  test('POST /api/trabajadores exige fecha_ingreso y valida fecha_retiro >= fecha_ingreso', async () => {
+    const token = jwt.sign(
+      { id: 1, rol: 'administrador', empresa_id: 1, email: 'admin@test.com' },
+      process.env.JWT_SECRET,
+      { expiresIn: '1h' }
+    );
+
+    const sinIngresoRes = await fetch(`${baseUrl}/api/trabajadores`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`
+      },
+      body: JSON.stringify({
+        nombre: 'Carlos',
+        apellido: 'Perez',
+        cedula: '1000200300'
+      })
+    });
+    assert.equal(sinIngresoRes.status, 400);
+    const sinIngresoBody = await sinIngresoRes.json();
+    assert.equal(sinIngresoBody.ok, false);
+    assert.match(sinIngresoBody.message, /fecha de ingreso es obligatoria/i);
+
+    const retiroMenorRes = await fetch(`${baseUrl}/api/trabajadores`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`
+      },
+      body: JSON.stringify({
+        nombre: 'Carlos',
+        apellido: 'Perez',
+        cedula: '1000200300',
+        fecha_ingreso: '2025-05-10',
+        fecha_retiro: '2025-05-01'
+      })
+    });
+    assert.equal(retiroMenorRes.status, 400);
+    const retiroMenorBody = await retiroMenorRes.json();
+    assert.equal(retiroMenorBody.ok, false);
+    assert.match(retiroMenorBody.message, /fecha de retiro debe ser igual o posterior/i);
   });
 });
