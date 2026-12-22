@@ -5,6 +5,7 @@ import TopBar from "../../components/TopBar";
 import EmptyState from "../../components/EmptyState";
 import PaginationBar from "../../components/PaginationBar";
 import CamaraFacial from "../../components/CamaraFacial";
+import { BIOMETRIA_HABILITADA } from "../../config/features";
 import { useAuth } from "../../context/AuthContext";
 import { paginate } from "../../services/pagination";
 import { horaCorta } from "../../utils/formatHora";
@@ -271,7 +272,7 @@ export default function Asistencia() {
       }
       setTrabajadorActual(trab);
       trabRef.current = trab;
-      if (tieneDescriptorFacial(trab)) {
+      if (BIOMETRIA_HABILITADA && tieneDescriptorFacial(trab)) {
         const pend = { cedula: docRaw, tipo };
         setPendienteRegistro(pend);
         pendRef.current = pend;
@@ -471,10 +472,11 @@ export default function Asistencia() {
               <div className="card card-body space-y-4">
                 <h3 className="font-semibold text-slate-800">Registrar asistencia</h3>
                 <div>
-                  <label className="label">Nº Documento trabajador</label>
+                  <label className="label">Nº Documento trabajador (cédula)</label>
                   <input
                     type="text"
                     className="input w-full"
+                    placeholder="Ingresa el número de cédula"
                     value={cedula}
                     onChange={(e) => setCedula(e.target.value)}
                   />
@@ -497,21 +499,25 @@ export default function Asistencia() {
                     Registrar salida
                   </button>
                 </div>
-                <div className="flex items-center gap-2 my-2">
-                  <hr className="flex-1" />
-                  <span className="text-xs text-gray-400">Biometría</span>
-                  <hr className="flex-1" />
-                </div>
-                <button type="button" className="btn btn-outline w-full" onClick={abrirRegistrarBiometrico}>
-                  Registrar biométrico
-                </button>
-                {mostrarBiometrico && modoCamara && (
-                  <CamaraFacial
-                    modo={modoCamara}
-                    descriptor={modoCamara === "verificar" ? descriptorParaCamara(trabajadorActual) : undefined}
-                    onMatch={modoCamara === "verificar" ? handleBiometricoVerify : handleBiometricoRegistrar}
-                    onClose={cerrarCamaraFacial}
-                  />
+                {BIOMETRIA_HABILITADA && (
+                  <>
+                    <div className="flex items-center gap-2 my-2">
+                      <hr className="flex-1" />
+                      <span className="text-xs text-gray-400">Biometría</span>
+                      <hr className="flex-1" />
+                    </div>
+                    <button type="button" className="btn btn-outline w-full" onClick={abrirRegistrarBiometrico}>
+                      Registrar biométrico
+                    </button>
+                    {mostrarBiometrico && modoCamara && (
+                      <CamaraFacial
+                        modo={modoCamara}
+                        descriptor={modoCamara === "verificar" ? descriptorParaCamara(trabajadorActual) : undefined}
+                        onMatch={modoCamara === "verificar" ? handleBiometricoVerify : handleBiometricoRegistrar}
+                        onClose={cerrarCamaraFacial}
+                      />
+                    )}
+                  </>
                 )}
                 {mensajeMarcaje !== null && (
                   <div

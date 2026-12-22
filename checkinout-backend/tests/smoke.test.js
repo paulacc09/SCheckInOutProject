@@ -297,4 +297,39 @@ describe('SCheckInOut Backend Smoke Tests', () => {
     assert.equal(impBody.ok, false);
     assert.match(impBody.message, /Estructura de plantilla inválida/i);
   });
+
+  test('POST /api/asistencia/registrar acepta documento sin exigir biometría', async () => {
+    const token = jwt.sign(
+      { id: 1, rol: 'encargado', empresa_id: 1, email: 'encargado@test.com' },
+      process.env.JWT_SECRET,
+      { expiresIn: '1h' }
+    );
+
+    const missingRes = await fetch(`${baseUrl}/api/asistencia/registrar`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`
+      },
+      body: JSON.stringify({ tipo: 'ingreso', obra_id: 1 })
+    });
+    assert.equal(missingRes.status, 400);
+    const missingBody = await missingRes.json();
+    assert.equal(missingBody.ok, false);
+    assert.match(missingBody.message, /requeridos/i);
+
+    // Con documento (alias de cedula) pasa la validación de campos requeridos y evalúa tipo
+    const docRes = await fetch(`${baseUrl}/api/asistencia/registrar`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`
+      },
+      body: JSON.stringify({ documento: '1020304050', tipo: 'invalido', obra_id: 1 })
+    });
+    assert.equal(docRes.status, 400);
+    const docBody = await docRes.json();
+    assert.equal(docBody.ok, false);
+    assert.match(docBody.message, /tipo debe ser ingreso o salida/i);
+  });
 });

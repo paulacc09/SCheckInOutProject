@@ -140,14 +140,15 @@ const cerrarJornada = async (req, res) => {
 };
 
 const registrarAsistencia = async (req, res) => {
-  const { cedula, tipo, obra_id, metodo = 'cedula' } = req.body;
-  if (!cedula || !tipo || !obra_id) return error(res, 'cedula, tipo y obra_id son requeridos');
+  const { cedula, documento, tipo, obra_id, metodo = 'cedula' } = req.body;
+  const cedulaFinal = String(cedula ?? documento ?? '').trim();
+  if (!cedulaFinal || !tipo || !obra_id) return error(res, 'cedula (o documento), tipo y obra_id son requeridos');
   if (!['ingreso', 'salida'].includes(tipo)) return error(res, 'tipo debe ser ingreso o salida');
 
   try {
     const [trabajador] = await db.query(
       `SELECT id FROM trabajadores WHERE cedula=? AND estado='activo'`,
-      [cedula]
+      [cedulaFinal]
     );
     if (!trabajador.length) return error(res, 'Trabajador no encontrado o inactivo', 404);
 

@@ -5,6 +5,7 @@ import TopBar from "../../components/TopBar";
 import Modal from "../../components/Modal";
 import EmptyState from "../../components/EmptyState";
 import CamaraFacial from "../../components/CamaraFacial";
+import { BIOMETRIA_HABILITADA } from "../../config/features";
 import PaginationBar from "../../components/PaginationBar";
 import SortTh from "../../components/SortTh";
 import { useSortable } from "../../hooks/useSortable";
@@ -228,9 +229,11 @@ export default function Personal() {
       } else {
         const { data: resp } = await api.post("/trabajadores", form);
         const nuevoId = resp.data?.id || resp.id;
-        setTrabajadorNuevoId(nuevoId);
         setOpenModal(false);
-        setMostrarBiometrico(true);
+        if (BIOMETRIA_HABILITADA) {
+          setTrabajadorNuevoId(nuevoId);
+          setMostrarBiometrico(true);
+        }
         await cargar();
         setSaving(false);
         return;
@@ -750,7 +753,7 @@ export default function Personal() {
         </form>
       </Modal>
 
-      {mostrarBiometrico && (
+      {BIOMETRIA_HABILITADA && mostrarBiometrico && (
         <div className="fixed inset-0 bg-black/70 z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl p-6 w-full max-w-lg space-y-4">
             <h2 className="text-lg font-semibold text-slate-800">Registrar rostro del trabajador</h2>
