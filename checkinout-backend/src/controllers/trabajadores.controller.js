@@ -182,7 +182,7 @@ const listar = async (req, res) => {
     let limitNum = parseInt(limit, 10);
     if (Number.isNaN(pageNum) || pageNum < 1) pageNum = 1;
     if (Number.isNaN(limitNum)) limitNum = 15;
-    limitNum = Math.min(Math.max(limitNum, 1), 500);
+    limitNum = Math.min(Math.max(limitNum, 1), 5000);
     const offset = (pageNum - 1) * limitNum;
 
     let whereClause = `WHERE t.empresa_id = ?`;
@@ -833,15 +833,19 @@ const importarExcel = async (req, res) => {
   const empresaId = req.usuario.empresa_id;
   const errores = [];
   const cedulasVistas = new Set();
+  const correosPendientes = [];
   let importados = 0;
 
+  let conn;
   try {
-    const [subcargosRows] = await db.query('SELECT id, nombre FROM subcargos WHERE estado = 1');
+    conn = await db.getConnection();
+
+    const [subcargosRows] = await conn.query('SELECT id, nombre FROM subcargos WHERE estado = 1');
     const subcargoMap = new Map(
       subcargosRows.map((s) => [String(s.nombre || '').trim().toLowerCase(), s.id])
     );
 
-    const [obrasRows] = await db.query(
+    const [obrasRows] = await conn.query(
       'SELECT id, codigo, nombre FROM obras WHERE empresa_id = ?',
       [empresaId]
     );
@@ -850,6 +854,22 @@ const importarExcel = async (req, res) => {
       if (o.codigo) obraMap.set(String(o.codigo).trim().toLowerCase(), o.id);
       if (o.nombre) obraMap.set(String(o.nombre).trim().toLowerCase(), o.id);
     }
+
+    // Consultas batch previas en una sola conexión para evitar N+1 y timeouts con 350+ filas
+    const [cedulasDbRows] = await conn.query(
+      'SELECT cedula FROM trabajadores WHERE empresa_id = ?',
+      [empresaId]
+    );
+    const cedulasExistentes = new Set(
+      cedulasDbRows.map((r) => String(r.cedula || '').trim()).filter(Boolean)
+    );
+
+    const [emailsDbRows] = await conn.query(
+      'SELECT LOWER(TRIM(email)) AS email FROM usuarios WHERE email IS NOT NULL'
+    );
+    const emailsExistentes = new Set(
+      emailsDbRows.map((r) => r.email).filter(Boolean)
+    );
 
     for (const fila of parsed.filas) {
       const nFila = fila._fila;
@@ -891,6 +911,15 @@ const importarExcel = async (req, res) => {
       }
       cedulasVistas.add(cedulaLimpia);
 
+      if (cedulasExistentes.has(cedulaLimpia)) {
+        errores.push({
+          fila: nFila,
+          cedula: cedulaLimpia,
+          motivo: 'La cédula ya está registrada en la empresa.'
+        });
+        continue;
+      }
+
       let subcargoId = null;
       if (fila.cargo) {
         const foundSubcargo = subcargoMap.get(fila.cargo.toLowerCase());
@@ -919,44 +948,25 @@ const importarExcel = async (req, res) => {
         obraId = foundObra;
       }
 
-      const conn = await db.getConnection();
+      const emailSanitized = sanitizeOptional(fila.email);
+      const emailLower = emailSanitized ? emailSanitized.toLowerCase() : '';
+      if (ROLES_PLATAFORMA.includes(rolFinal) && emailsExistentes.has(emailLower)) {
+        errores.push({
+          fila: nFila,
+          cedula: cedulaLimpia,
+          motivo: `El correo ${emailSanitized} ya está registrado en usuarios.`
+        });
+        continue;
+      }
+
+      const telefonoSanitized = sanitizeOptional(fila.telefono);
+      let usuarioId = null;
       let passwordTemporalParaCorreo = null;
+
       try {
         await conn.beginTransaction();
 
-        const [dupCedula] = await conn.query(
-          'SELECT id FROM trabajadores WHERE cedula = ? AND empresa_id = ? LIMIT 1',
-          [cedulaLimpia, empresaId]
-        );
-        if (dupCedula.length) {
-          await conn.rollback();
-          errores.push({
-            fila: nFila,
-            cedula: cedulaLimpia,
-            motivo: 'La cédula ya está registrada en la empresa.'
-          });
-          continue;
-        }
-
-        const emailSanitized = sanitizeOptional(fila.email);
-        const telefonoSanitized = sanitizeOptional(fila.telefono);
-        let usuarioId = null;
-
         if (ROLES_PLATAFORMA.includes(rolFinal)) {
-          const [dupEmail] = await conn.query(
-            'SELECT id FROM usuarios WHERE email = ? LIMIT 1',
-            [emailSanitized]
-          );
-          if (dupEmail.length) {
-            await conn.rollback();
-            errores.push({
-              fila: nFila,
-              cedula: cedulaLimpia,
-              motivo: `El correo ${emailSanitized} ya está registrado en usuarios.`
-            });
-            continue;
-          }
-
           passwordTemporalParaCorreo = crypto.randomBytes(6).toString('hex');
           const passwordHash = await bcrypt.hash(passwordTemporalParaCorreo, 10);
           const [userRes] = await conn.query(
@@ -1001,21 +1011,27 @@ const importarExcel = async (req, res) => {
           ]
         );
 
-        await asignarObraSiCorresponde({
-          trabajadorId: trabRes.insertId,
-          obraId,
-          executor: conn
-        });
+        if (obraId) {
+          await conn.query(
+            `INSERT INTO asignaciones (trabajador_id, obra_id, fecha_asignacion, estado)
+             VALUES (?, ?, CURDATE(), 'activo')`,
+            [trabRes.insertId, obraId]
+          );
+        }
+
         await conn.commit();
         importados++;
-
+        cedulasExistentes.add(cedulaLimpia);
+        if (emailLower && ROLES_PLATAFORMA.includes(rolFinal)) {
+          emailsExistentes.add(emailLower);
+        }
         if (passwordTemporalParaCorreo && emailSanitized) {
-          enviarCorreoBienvenida({
+          correosPendientes.push({
             email: emailSanitized,
             nombre: fila.nombre,
             apellido: fila.apellido,
             passwordTemporal: passwordTemporalParaCorreo
-          }).catch(console.error);
+          });
         }
       } catch (rowErr) {
         await conn.rollback();
@@ -1024,9 +1040,11 @@ const importarExcel = async (req, res) => {
           cedula: cedulaLimpia,
           motivo: rowErr.code === 'ER_DUP_ENTRY' ? 'Registro duplicado en base de datos.' : rowErr.message
         });
-      } finally {
-        conn.release();
       }
+    }
+
+    for (const mail of correosPendientes) {
+      enviarCorreoBienvenida(mail).catch(console.error);
     }
 
     return success(res, {
@@ -1037,6 +1055,8 @@ const importarExcel = async (req, res) => {
     });
   } catch (err) {
     return error(res, err.message, 500);
+  } finally {
+    if (conn) conn.release();
   }
 };
 

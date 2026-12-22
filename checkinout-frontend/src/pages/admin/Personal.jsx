@@ -11,7 +11,7 @@ import SortTh from "../../components/SortTh";
 import { useSortable } from "../../hooks/useSortable";
 import { paginate } from "../../services/pagination";
 
-const PAGE_SIZE = 10;
+const DEFAULT_PAGE_SIZE = 20;
 
 const ROLES_SISTEMA = [
   { value: "trabajador", label: "Trabajador / Operario (sin acceso al sistema)" },
@@ -48,6 +48,7 @@ export default function Personal() {
   const [q, setQ] = useState("");
   const [estado, setEstado] = useState("");
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
   const [openModal, setOpenModal] = useState(false);
   const [editing, setEditing] = useState(null);
   const [viewing, setViewing] = useState(null);
@@ -181,7 +182,7 @@ export default function Personal() {
     setLoading(true);
     setError("");
     try {
-      const { data } = await api.get("/trabajadores");
+      const { data } = await api.get("/trabajadores", { params: { limit: 5000 } });
       setTrabajadores(Array.isArray(data) ? data : data.trabajadores ?? data.data?.trabajadores ?? data.data ?? []);
     } catch (err) {
       setError(err.response?.data?.mensaje || "No se pudo cargar el personal");
@@ -283,12 +284,16 @@ export default function Personal() {
 
   useEffect(() => {
     setPage(1);
-  }, [q, estado]);
+  }, [q, estado, pageSize]);
 
   const { items: filas, totalPages, page: safePage } = useMemo(
-    () => paginate(sorted, page, PAGE_SIZE),
-    [sorted, page]
+    () => paginate(sorted, page, pageSize),
+    [sorted, page, pageSize]
   );
+
+  const totalFiltrados = sorted.length;
+  const inicioRango = totalFiltrados === 0 ? 0 : (safePage - 1) * pageSize + 1;
+  const finRango = Math.min(safePage * pageSize, totalFiltrados);
 
   const descargarPlantillaExcel = async () => {
     setDescargandoPlantilla(true);
@@ -430,7 +435,24 @@ export default function Personal() {
             <option value="activo">Activo</option>
             <option value="inactivo">Inactivo</option>
           </select>
+          <select
+            className="select sm:w-40"
+            value={pageSize}
+            onChange={(e) => setPageSize(Number(e.target.value))}
+          >
+            <option value={10}>10 por página</option>
+            <option value={20}>20 por página</option>
+            <option value={50}>50 por página</option>
+            <option value={100}>100 por página</option>
+          </select>
         </div>
+
+        {!loading && !error && (
+          <div className="text-xs text-slate-600 px-1">
+            Mostrando <strong>{inicioRango}–{finRango}</strong> de <strong>{totalFiltrados}</strong> trabajadores
+            {trabajadores.length !== totalFiltrados ? ` (${trabajadores.length} en total)` : ""}
+          </div>
+        )}
 
         {loading ? (
           <div className="card card-body flex items-center justify-center py-16"><Loader2 className="w-6 h-6 animate-spin text-primary" /></div>
