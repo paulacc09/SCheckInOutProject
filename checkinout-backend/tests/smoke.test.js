@@ -383,4 +383,33 @@ describe('SCheckInOut Backend Smoke Tests', () => {
     assert.equal(retiroMenorBody.ok, false);
     assert.match(retiroMenorBody.message, /fecha de retiro debe ser igual o posterior/i);
   });
+
+  test('POST /api/subcargos restringe a administrador y valida nombre', async () => {
+    const encToken = jwt.sign(
+      { id: 2, rol: 'encargado', empresa_id: 1, email: 'enc@test.com' },
+      process.env.JWT_SECRET,
+      { expiresIn: '1h' }
+    );
+    const forbiddenRes = await fetch(`${baseUrl}/api/subcargos`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${encToken}` },
+      body: JSON.stringify({ nombre: 'Oficial' })
+    });
+    assert.equal(forbiddenRes.status, 403);
+
+    const adminToken = jwt.sign(
+      { id: 1, rol: 'administrador', empresa_id: 1, email: 'admin@test.com' },
+      process.env.JWT_SECRET,
+      { expiresIn: '1h' }
+    );
+    const shortRes = await fetch(`${baseUrl}/api/subcargos`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ nombre: 'A' })
+    });
+    assert.equal(shortRes.status, 400);
+    const shortBody = await shortRes.json();
+    assert.equal(shortBody.ok, false);
+    assert.match(shortBody.message, /entre 2 y 80 caracteres/i);
+  });
 });

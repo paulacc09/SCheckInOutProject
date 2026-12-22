@@ -69,6 +69,10 @@ export default function Personal() {
   const [importando, setImportando] = useState(false);
   const [importError, setImportError] = useState("");
   const [importResultado, setImportResultado] = useState(null);
+  const [creandoCargo, setCreandoCargo] = useState(false);
+  const [nuevoCargoNombre, setNuevoCargoNombre] = useState("");
+  const [guardandoCargo, setGuardandoCargo] = useState(false);
+  const [cargoError, setCargoError] = useState("");
 
   const maxFechaNacimiento = useMemo(() => {
     const d = new Date();
@@ -190,6 +194,9 @@ export default function Personal() {
   const abrirCrear = async () => {
     setEditing(null);
     setErrores({});
+    setCreandoCargo(false);
+    setNuevoCargoNombre("");
+    setCargoError("");
     await cargarOpcionesModal();
     setForm({
       nombre: "", apellido: "", cedula: "", telefono: "", email: "",
@@ -202,6 +209,9 @@ export default function Personal() {
   const abrirEditar = async (t) => {
     setEditing(t);
     setErrores({});
+    setCreandoCargo(false);
+    setNuevoCargoNombre("");
+    setCargoError("");
     await cargarOpcionesModal();
     setForm({
       nombre: t.nombre || "", apellido: t.apellido || "", cedula: t.cedula || "",
@@ -296,6 +306,40 @@ export default function Personal() {
       alert(err.response?.data?.message || "No se pudo descargar la plantilla Excel");
     } finally {
       setDescargandoPlantilla(false);
+    }
+  };
+
+  const onCrearCargo = async () => {
+    const nombreLimpio = nuevoCargoNombre.trim();
+    if (nombreLimpio.length < 2 || nombreLimpio.length > 80) {
+      setCargoError("El nombre del cargo debe tener entre 2 y 80 caracteres.");
+      return;
+    }
+    setGuardandoCargo(true);
+    setCargoError("");
+    try {
+      const { data } = await api.post("/subcargos", { nombre: nombreLimpio });
+      if (data?.ok === false) {
+        setCargoError(data.message || "No se pudo crear el cargo.");
+        return;
+      }
+      const creado = data?.data ?? data;
+      const { data: subcargosData } = await api.get("/subcargos");
+      const lista = subcargosData.subcargos || subcargosData.data || subcargosData || [];
+      setSubcargos(Array.isArray(lista) ? lista : []);
+      if (creado?.id) {
+        onFieldChange("subcargo_id", String(creado.id));
+      }
+      setNuevoCargoNombre("");
+      setCreandoCargo(false);
+    } catch (err) {
+      setCargoError(
+        err.response?.data?.message ||
+          err.response?.data?.mensaje ||
+          "No se pudo crear el cargo."
+      );
+    } finally {
+      setGuardandoCargo(false);
     }
   };
 
@@ -609,13 +653,50 @@ export default function Personal() {
             </select>
           </div>
           <div className="sm:col-span-3">
-            <label className="label">Cargo</label>
+            <div className="flex items-center justify-between mb-1">
+              <label className="label mb-0">Cargo</label>
+              <button
+                type="button"
+                className="text-xs font-medium text-primary hover:underline"
+                onClick={() => {
+                  setCreandoCargo((v) => !v);
+                  setCargoError("");
+                }}
+              >
+                {creandoCargo ? "Cancelar" : "+ Nuevo cargo"}
+              </button>
+            </div>
             <select className="select" value={form.subcargo_id} onChange={(e) => onFieldChange("subcargo_id", e.target.value)}>
               <option value="">Seleccionar cargo (opcional)</option>
               {subcargos.map((s) => (
                 <option key={s.id} value={s.id}>{s.nombre}</option>
               ))}
             </select>
+            {creandoCargo && (
+              <div className="mt-2 space-y-1.5 rounded-lg border border-slate-200 bg-slate-50 p-2">
+                <div className="flex gap-1.5">
+                  <input
+                    type="text"
+                    className="input text-xs flex-1"
+                    placeholder="Nombre del cargo (ej. Maestro de obra)"
+                    value={nuevoCargoNombre}
+                    onChange={(e) => {
+                      setNuevoCargoNombre(e.target.value);
+                      setCargoError("");
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-primary text-xs px-3"
+                    disabled={guardandoCargo}
+                    onClick={onCrearCargo}
+                  >
+                    {guardandoCargo ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : "Guardar"}
+                  </button>
+                </div>
+                {cargoError && <p className="text-xs text-red-600">{cargoError}</p>}
+              </div>
+            )}
           </div>
           <div className="sm:col-span-3">
             <label className="label">Obra</label>
