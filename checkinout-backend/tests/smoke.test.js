@@ -198,4 +198,48 @@ describe('SCheckInOut Backend Smoke Tests', () => {
     await runMigrations(mockPresent);
     assert.equal(executedPresent.some((s) => s.includes('ALTER TABLE')), false);
   });
+
+  test('POST /api/trabajadores valida rol_sistema y correo requerido para acceso', async () => {
+    const token = jwt.sign(
+      { id: 1, rol: 'administrador', empresa_id: 1, email: 'admin@test.com' },
+      process.env.JWT_SECRET,
+      { expiresIn: '1h' }
+    );
+
+    const badRolRes = await fetch(`${baseUrl}/api/trabajadores`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`
+      },
+      body: JSON.stringify({
+        nombre: 'Carlos',
+        apellido: 'Perez',
+        cedula: '1000200300',
+        rol_sistema: 'superadmin'
+      })
+    });
+    assert.equal(badRolRes.status, 400);
+    const badRolBody = await badRolRes.json();
+    assert.equal(badRolBody.ok, false);
+    assert.match(badRolBody.message, /rol asignado es inválido/i);
+
+    const missingEmailRes = await fetch(`${baseUrl}/api/trabajadores`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`
+      },
+      body: JSON.stringify({
+        nombre: 'Carlos',
+        apellido: 'Perez',
+        cedula: '1000200300',
+        rol_sistema: 'encargado'
+      })
+    });
+    assert.equal(missingEmailRes.status, 400);
+    const missingEmailBody = await missingEmailRes.json();
+    assert.equal(missingEmailBody.ok, false);
+    assert.match(missingEmailBody.message, /correo electrónico es obligatorio/i);
+  });
 });

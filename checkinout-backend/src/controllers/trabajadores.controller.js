@@ -1,7 +1,10 @@
+const crypto = require('crypto');
+const bcrypt = require('bcryptjs');
 const db = require('../config/db');
 const { success, error } = require('../utils/response');
 const { crearNotificacion } = require('../utils/notificaciones');
 const { obtenerNombreCompleto } = require('../utils/usuario');
+const { enviarCorreoBienvenida } = require('../utils/emails');
 
 const sanitizeOptional = (value) => (value ? value : null);
 const cedulaRegex = /^\d{5,15}$/;
@@ -10,6 +13,8 @@ const nombreApellidoRegex = /^[A-Za-zÁÉÍÓÚáéíóúÑñÜü\s]{2,50}$/;
 const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const tiposDocumentoValidos = ['CC', 'CE', 'Pasaporte', 'TI', 'PEP'];
 const sexosValidos = ['M', 'F', 'Otro'];
+const ROLES_SISTEMA = ['trabajador', 'encargado', 'inspector_sst', 'administrador'];
+const ROLES_PLATAFORMA = ['encargado', 'inspector_sst', 'administrador'];
 
 const validarDatosTrabajador = ({
   nombre,
@@ -21,7 +26,10 @@ const validarDatosTrabajador = ({
   sexo,
   fecha_nacimiento,
   contacto_emergencia_nombre,
-  contacto_emergencia_celular
+  contacto_emergencia_celular,
+  rol_sistema,
+  password,
+  requierePasswordAlCrear
 }, res) => {
   const nombreLimpio = String(nombre || '').trim();
   const apellidoLimpio = String(apellido || '').trim();
@@ -32,6 +40,23 @@ const validarDatosTrabajador = ({
   const sexoLimpio = sexo ? String(sexo).trim() : '';
   const contactoNombreLimpio = contacto_emergencia_nombre ? String(contacto_emergencia_nombre).trim() : '';
   const contactoCelularLimpio = contacto_emergencia_celular ? String(contacto_emergencia_celular).trim() : '';
+  const rolFinal = rol_sistema ? String(rol_sistema).trim() : 'trabajador';
+  const passwordLimpia = password ? String(password).trim() : '';
+
+  if (!ROLES_SISTEMA.includes(rolFinal)) {
+    error(res, 'El rol asignado es inválido. Debe ser trabajador, encargado, inspector_sst o administrador.', 400);
+    return false;
+  }
+  if (ROLES_PLATAFORMA.includes(rolFinal)) {
+    if (!emailLimpio || !emailRegex.test(emailLimpio)) {
+      error(res, 'El correo electrónico es obligatorio para roles con acceso al sistema.', 400);
+      return false;
+    }
+    if ((requierePasswordAlCrear || passwordLimpia) && passwordLimpia.length > 0 && passwordLimpia.length < 8) {
+      error(res, 'La contraseña debe tener mínimo 8 caracteres.', 400);
+      return false;
+    }
+  }
 
   if (!nombreApellidoRegex.test(nombreLimpio)) {
     error(res, 'El nombre debe tener entre 2 y 50 caracteres y solo contener letras y espacios.', 400);
@@ -90,11 +115,11 @@ const validarDatosTrabajador = ({
   return true;
 };
 
-const asignarObraSiCorresponde = async ({ trabajadorId, obraId }) => {
+const asignarObraSiCorresponde = async ({ trabajadorId, obraId, executor = db }) => {
   const obraIdSanitized = sanitizeOptional(obraId);
   if (!obraIdSanitized) return;
 
-  const [existeAsignacion] = await db.query(
+  const [existeAsignacion] = await executor.query(
     `SELECT id
      FROM asignaciones
      WHERE trabajador_id = ? AND obra_id = ? AND estado = 'activo'
@@ -104,14 +129,14 @@ const asignarObraSiCorresponde = async ({ trabajadorId, obraId }) => {
 
   if (existeAsignacion.length) return;
 
-  await db.query(
+  await executor.query(
     `UPDATE asignaciones
      SET estado = 'retirado', fecha_retiro = CURDATE()
      WHERE trabajador_id = ? AND estado = 'activo'`,
     [trabajadorId]
   );
 
-  await db.query(
+  await executor.query(
     `INSERT INTO asignaciones (trabajador_id, obra_id, fecha_asignacion, estado)
      VALUES (?, ?, CURDATE(), 'activo')`,
     [trabajadorId, obraIdSanitized]
@@ -160,15 +185,17 @@ const listar = async (req, res) => {
       FROM trabajadores t
       LEFT JOIN subcargos s ON s.id = t.subcargo_id
       LEFT JOIN empresas e ON e.id = t.empresa_id
+      LEFT JOIN usuarios u ON u.id = t.usuario_id
       LEFT JOIN asignaciones a ON a.trabajador_id = t.id
         AND a.estado = 'activo'
       LEFT JOIN obras ob ON ob.id = a.obra_id
     `;
 
     const selectFields = `
-      SELECT t.id, t.empresa_id, t.nombre, t.apellido, t.tipo_documento, t.cedula, t.fecha_nacimiento, t.sexo,
+      SELECT t.id, t.empresa_id, t.usuario_id, t.nombre, t.apellido, t.tipo_documento, t.cedula, t.fecha_nacimiento, t.sexo,
              t.telefono, t.email, t.contacto_emergencia_nombre, t.contacto_emergencia_celular,
-             t.subcargo_id, t.estado, t.created_at, t.updated_at,
+             t.subcargo_id, COALESCE(u.rol, t.rol_sistema, 'trabajador') AS rol_sistema,
+             t.estado, t.created_at, t.updated_at,
              s.nombre AS subcargo, e.nombre AS empresa, ob.id AS obra_id, ob.nombre AS obra_nombre
     `;
 
@@ -192,25 +219,33 @@ const listar = async (req, res) => {
       limit: limitNum,
     });
   } catch (err) {
+    await conn.rollback();
     return error(res, err.message, 500);
+  } finally {
+    conn.release();
   }
 };
 
 const obtener = async (req, res) => {
   try {
     const [rows] = await db.query(`
-      SELECT t.id, t.empresa_id, t.nombre, t.apellido, t.tipo_documento, t.cedula, t.fecha_nacimiento, t.sexo,
+      SELECT t.id, t.empresa_id, t.usuario_id, t.nombre, t.apellido, t.tipo_documento, t.cedula, t.fecha_nacimiento, t.sexo,
              t.telefono, t.email, t.contacto_emergencia_nombre, t.contacto_emergencia_celular,
-             t.subcargo_id, t.estado, t.created_at, t.updated_at,
+             t.subcargo_id, COALESCE(u.rol, t.rol_sistema, 'trabajador') AS rol_sistema,
+             t.estado, t.created_at, t.updated_at,
              s.nombre AS subcargo
       FROM trabajadores t
       LEFT JOIN subcargos s ON s.id = t.subcargo_id
+      LEFT JOIN usuarios u ON u.id = t.usuario_id
       WHERE t.id = ? AND t.empresa_id = ?
     `, [req.params.id, req.usuario.empresa_id]);
     if (!rows.length) return error(res, 'Trabajador no encontrado', 404);
     return success(res, rows[0]);
   } catch (err) {
+    await conn.rollback();
     return error(res, err.message, 500);
+  } finally {
+    conn.release();
   }
 };
 
@@ -227,11 +262,14 @@ const crear = async (req, res) => {
     contacto_emergencia_nombre,
     contacto_emergencia_celular,
     subcargo_id,
-    obra_id
+    obra_id,
+    rol_sistema,
+    password
   } = req.body;
   if (!nombre || !apellido || !cedula) {
     return error(res, 'nombre, apellido y cedula son requeridos');
   }
+  const rolFinal = rol_sistema ? String(rol_sistema).trim() : 'trabajador';
   if (!validarDatosTrabajador({
     nombre,
     apellido,
@@ -242,9 +280,16 @@ const crear = async (req, res) => {
     sexo,
     fecha_nacimiento,
     contacto_emergencia_nombre,
-    contacto_emergencia_celular
+    contacto_emergencia_celular,
+    rol_sistema: rolFinal,
+    password,
+    requierePasswordAlCrear: false
   }, res)) return;
+
+  const conn = await db.getConnection();
   try {
+    await conn.beginTransaction();
+
     const tipoDocumentoFinal = tipo_documento || 'CC';
     const fechaNacimientoSanitized = sanitizeOptional(fecha_nacimiento);
     const sexoSanitized = sanitizeOptional(sexo);
@@ -257,12 +302,51 @@ const crear = async (req, res) => {
       contacto_emergencia_celular ? String(contacto_emergencia_celular).trim() : ''
     );
     const subcargoIdSanitized = sanitizeOptional(subcargo_id);
+    const obraIdSanitized = sanitizeOptional(obra_id);
 
-    const [result] = await db.query(
-      `INSERT INTO trabajadores (empresa_id, nombre, apellido, tipo_documento, cedula, fecha_nacimiento, sexo, telefono, email, contacto_emergencia_nombre, contacto_emergencia_celular, subcargo_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    let usuarioId = null;
+    let passwordTemporalParaCorreo = null;
+
+    if (ROLES_PLATAFORMA.includes(rolFinal)) {
+      const [existeEmail] = await conn.query(
+        'SELECT id FROM usuarios WHERE email = ? LIMIT 1',
+        [emailSanitized]
+      );
+      if (existeEmail.length) {
+        await conn.rollback();
+        return error(res, 'El email ya está registrado en usuarios', 400);
+      }
+
+      const pwdLimpia = password ? String(password).trim() : '';
+      const rawPwd = pwdLimpia || crypto.randomBytes(6).toString('hex');
+      if (!pwdLimpia) passwordTemporalParaCorreo = rawPwd;
+      const passwordHash = await bcrypt.hash(rawPwd, 10);
+
+      const [userRes] = await conn.query(
+        `INSERT INTO usuarios (empresa_id, nombre, apellido, email, password_hash, rol, obra_id, cedula, tipo_documento, telefono, estado)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'activo')`,
+        [
+          req.usuario.empresa_id,
+          String(nombre).trim(),
+          String(apellido).trim(),
+          emailSanitized,
+          passwordHash,
+          rolFinal,
+          rolFinal === 'administrador' ? null : obraIdSanitized,
+          String(cedula).trim(),
+          tipoDocumentoFinal,
+          telefonoSanitized
+        ]
+      );
+      usuarioId = userRes.insertId;
+    }
+
+    const [result] = await conn.query(
+      `INSERT INTO trabajadores (empresa_id, usuario_id, nombre, apellido, tipo_documento, cedula, fecha_nacimiento, sexo, telefono, email, contacto_emergencia_nombre, contacto_emergencia_celular, subcargo_id, rol_sistema)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         req.usuario.empresa_id,
+        usuarioId,
         String(nombre).trim(),
         String(apellido).trim(),
         tipoDocumentoFinal,
@@ -273,14 +357,30 @@ const crear = async (req, res) => {
         emailSanitized,
         contactoNombreSanitized,
         contactoCelularSanitized,
-        subcargoIdSanitized
+        subcargoIdSanitized,
+        rolFinal
       ]
     );
-    await asignarObraSiCorresponde({ trabajadorId: result.insertId, obraId: obra_id });
-    return success(res, { id: result.insertId }, 201);
+
+    await asignarObraSiCorresponde({ trabajadorId: result.insertId, obraId: obraIdSanitized, executor: conn });
+    await conn.commit();
+
+    if (passwordTemporalParaCorreo && emailSanitized) {
+      enviarCorreoBienvenida({
+        email: emailSanitized,
+        nombre: String(nombre).trim(),
+        apellido: String(apellido).trim(),
+        passwordTemporal: passwordTemporalParaCorreo
+      }).catch(console.error);
+    }
+
+    return success(res, { id: result.insertId, usuario_id: usuarioId, rol_sistema: rolFinal }, 201);
   } catch (err) {
+    await conn.rollback();
     if (err.code === 'ER_DUP_ENTRY') return error(res, 'La cédula ya está registrada');
     return error(res, err.message, 500);
+  } finally {
+    conn.release();
   }
 };
 
@@ -298,8 +398,11 @@ const actualizar = async (req, res) => {
     contacto_emergencia_celular,
     subcargo_id,
     estado,
-    obra_id
+    obra_id,
+    rol_sistema,
+    password
   } = req.body;
+  const rolSolicitado = rol_sistema ? String(rol_sistema).trim() : undefined;
   if (!validarDatosTrabajador({
     nombre,
     apellido,
@@ -310,9 +413,16 @@ const actualizar = async (req, res) => {
     sexo,
     fecha_nacimiento,
     contacto_emergencia_nombre,
-    contacto_emergencia_celular
+    contacto_emergencia_celular,
+    rol_sistema: rolSolicitado || 'trabajador',
+    password,
+    requierePasswordAlCrear: false
   }, res)) return;
+
+  const conn = await db.getConnection();
   try {
+    await conn.beginTransaction();
+
     const tipoDocumentoFinal = tipo_documento || 'CC';
     const fechaNacimientoSanitized = sanitizeOptional(fecha_nacimiento);
     const sexoSanitized = sanitizeOptional(sexo);
@@ -325,22 +435,141 @@ const actualizar = async (req, res) => {
       contacto_emergencia_celular ? String(contacto_emergencia_celular).trim() : ''
     );
     const subcargoIdSanitized = sanitizeOptional(subcargo_id);
+    const obraIdSanitized = sanitizeOptional(obra_id);
     const estadoSanitized = (estado || 'activo').toLowerCase();
 
-    const [rows] = await db.query(
-      `SELECT estado FROM trabajadores WHERE id=? AND empresa_id=?`,
+    const [rows] = await conn.query(
+      `SELECT id, estado, usuario_id, rol_sistema FROM trabajadores WHERE id=? AND empresa_id=? FOR UPDATE`,
       [req.params.id, req.usuario.empresa_id]
     );
-    if (!rows.length) return error(res, 'Trabajador no encontrado', 404);
+    if (!rows.length) {
+      await conn.rollback();
+      return error(res, 'Trabajador no encontrado', 404);
+    }
 
+    const actual = rows[0];
     const estadoFinal = ['activo', 'inactivo'].includes(estadoSanitized)
       ? estadoSanitized
-      : rows[0].estado;
+      : actual.estado;
+    const rolFinal = rolSolicitado || actual.rol_sistema || 'trabajador';
 
-    const [result] = await db.query(
-      `UPDATE trabajadores SET nombre=?, apellido=?, tipo_documento=?, cedula=?, fecha_nacimiento=?, sexo=?, telefono=?, email=?, contacto_emergencia_nombre=?, contacto_emergencia_celular=?, subcargo_id=?, estado=?
+    let usuarioId = actual.usuario_id || null;
+    let passwordTemporalParaCorreo = null;
+
+    if (ROLES_PLATAFORMA.includes(rolFinal)) {
+      const pwdLimpia = password ? String(password).trim() : '';
+      if (usuarioId) {
+        const [dupEmail] = await conn.query(
+          'SELECT id FROM usuarios WHERE email = ? AND id <> ? LIMIT 1',
+          [emailSanitized, usuarioId]
+        );
+        if (dupEmail.length) {
+          await conn.rollback();
+          return error(res, 'El email ya está registrado en otro usuario', 400);
+        }
+
+        if (pwdLimpia) {
+          const passwordHash = await bcrypt.hash(pwdLimpia, 10);
+          await conn.query(
+            `UPDATE usuarios
+             SET nombre=?, apellido=?, email=?, rol=?, obra_id=?, estado=?, cedula=?, tipo_documento=?, telefono=?, password_hash=?
+             WHERE id=? AND empresa_id=?`,
+            [
+              String(nombre).trim(),
+              String(apellido).trim(),
+              emailSanitized,
+              rolFinal,
+              rolFinal === 'administrador' ? null : obraIdSanitized,
+              estadoFinal,
+              String(cedula).trim(),
+              tipoDocumentoFinal,
+              telefonoSanitized,
+              passwordHash,
+              usuarioId,
+              req.usuario.empresa_id
+            ]
+          );
+        } else {
+          await conn.query(
+            `UPDATE usuarios
+             SET nombre=?, apellido=?, email=?, rol=?, obra_id=?, estado=?, cedula=?, tipo_documento=?, telefono=?
+             WHERE id=? AND empresa_id=?`,
+            [
+              String(nombre).trim(),
+              String(apellido).trim(),
+              emailSanitized,
+              rolFinal,
+              rolFinal === 'administrador' ? null : obraIdSanitized,
+              estadoFinal,
+              String(cedula).trim(),
+              tipoDocumentoFinal,
+              telefonoSanitized,
+              usuarioId,
+              req.usuario.empresa_id
+            ]
+          );
+        }
+      } else {
+        const [existeEmail] = await conn.query(
+          'SELECT id FROM usuarios WHERE email = ? LIMIT 1',
+          [emailSanitized]
+        );
+        if (existeEmail.length) {
+          await conn.rollback();
+          return error(res, 'El email ya está registrado en usuarios', 400);
+        }
+        const rawPwd = pwdLimpia || crypto.randomBytes(6).toString('hex');
+        if (!pwdLimpia) passwordTemporalParaCorreo = rawPwd;
+        const passwordHash = await bcrypt.hash(rawPwd, 10);
+        const [userRes] = await conn.query(
+          `INSERT INTO usuarios (empresa_id, nombre, apellido, email, password_hash, rol, obra_id, cedula, tipo_documento, telefono, estado)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            req.usuario.empresa_id,
+            String(nombre).trim(),
+            String(apellido).trim(),
+            emailSanitized,
+            passwordHash,
+            rolFinal,
+            rolFinal === 'administrador' ? null : obraIdSanitized,
+            String(cedula).trim(),
+            tipoDocumentoFinal,
+            telefonoSanitized,
+            estadoFinal
+          ]
+        );
+        usuarioId = userRes.insertId;
+      }
+    } else if (usuarioId) {
+      // Si pasa a 'trabajador' sin acceso al sistema, desvincular y remover/desactivar usuario
+      const oldUserId = usuarioId;
+      usuarioId = null;
+      await conn.query(
+        `UPDATE trabajadores SET usuario_id = NULL, rol_sistema = 'trabajador' WHERE id = ? AND empresa_id = ?`,
+        [req.params.id, req.usuario.empresa_id]
+      );
+      try {
+        await conn.query(
+          `DELETE FROM usuarios WHERE id = ? AND empresa_id = ?`,
+          [oldUserId, req.usuario.empresa_id]
+        );
+      } catch (delErr) {
+        if (delErr.code === 'ER_ROW_IS_REFERENCED_2') {
+          await conn.query(
+            `UPDATE usuarios SET estado = 'inactivo' WHERE id = ? AND empresa_id = ?`,
+            [oldUserId, req.usuario.empresa_id]
+          );
+        } else {
+          throw delErr;
+        }
+      }
+    }
+
+    const [result] = await conn.query(
+      `UPDATE trabajadores SET usuario_id=?, nombre=?, apellido=?, tipo_documento=?, cedula=?, fecha_nacimiento=?, sexo=?, telefono=?, email=?, contacto_emergencia_nombre=?, contacto_emergencia_celular=?, subcargo_id=?, rol_sistema=?, estado=?
        WHERE id=? AND empresa_id=?`,
       [
+        usuarioId,
         String(nombre).trim(),
         String(apellido).trim(),
         tipoDocumentoFinal,
@@ -352,13 +581,27 @@ const actualizar = async (req, res) => {
         contactoNombreSanitized,
         contactoCelularSanitized,
         subcargoIdSanitized,
+        rolFinal,
         estadoFinal,
         req.params.id,
         req.usuario.empresa_id
       ]
     );
-    if (!result.affectedRows) return error(res, 'Trabajador no encontrado', 404);
-    await asignarObraSiCorresponde({ trabajadorId: req.params.id, obraId: obra_id });
+    if (!result.affectedRows) {
+      await conn.rollback();
+      return error(res, 'Trabajador no encontrado', 404);
+    }
+    await asignarObraSiCorresponde({ trabajadorId: req.params.id, obraId: obraIdSanitized, executor: conn });
+    await conn.commit();
+
+    if (passwordTemporalParaCorreo && emailSanitized) {
+      enviarCorreoBienvenida({
+        email: emailSanitized,
+        nombre: String(nombre).trim(),
+        apellido: String(apellido).trim(),
+        passwordTemporal: passwordTemporalParaCorreo
+      }).catch(console.error);
+    }
 
     try {
       const nombreEditor = await obtenerNombreCompleto(req.usuario, 'Inspector');
@@ -385,7 +628,10 @@ const actualizar = async (req, res) => {
 
     return success(res, { mensaje: 'Actualizado correctamente' });
   } catch (err) {
+    await conn.rollback();
     return error(res, err.message, 500);
+  } finally {
+    conn.release();
   }
 };
 
@@ -401,7 +647,10 @@ const cambiarEstado = async (req, res) => {
     );
     return success(res, { mensaje: 'Estado actualizado' });
   } catch (err) {
+    await conn.rollback();
     return error(res, err.message, 500);
+  } finally {
+    conn.release();
   }
 };
 
@@ -416,7 +665,10 @@ const buscarPorCedula = async (req, res) => {
     if (!rows.length) return error(res, 'Trabajador no encontrado', 404);
     return success(res, rows[0]);
   } catch (err) {
+    await conn.rollback();
     return error(res, err.message, 500);
+  } finally {
+    conn.release();
   }
 };
 
@@ -437,7 +689,10 @@ const guardarDescriptor = async (req, res) => {
     );
     return success(res, { mensaje: 'Descriptor facial guardado' });
   } catch (err) {
+    await conn.rollback();
     return error(res, err.message, 500);
+  } finally {
+    conn.release();
   }
 };
 
@@ -482,7 +737,10 @@ const identificarPorDescriptor = async (req, res) => {
       distancia: menorDistancia
     });
   } catch (err) {
+    await conn.rollback();
     return error(res, err.message, 500);
+  } finally {
+    conn.release();
   }
 };
 

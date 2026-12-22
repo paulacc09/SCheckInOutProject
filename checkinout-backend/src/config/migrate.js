@@ -65,6 +65,46 @@ async function runMigrations(executor) {
        ADD COLUMN contacto_emergencia_celular VARCHAR(30) NULL AFTER contacto_emergencia_nombre`
     );
   }
+
+  if (!(await hasColumn(executor, 'trabajadores', 'usuario_id'))) {
+    await executor.query(
+      `ALTER TABLE trabajadores
+       ADD COLUMN usuario_id INT NULL AFTER empresa_id,
+       ADD CONSTRAINT fk_trabajadores_usuario
+         FOREIGN KEY (usuario_id) REFERENCES usuarios(id)
+         ON DELETE SET NULL ON UPDATE CASCADE`
+    );
+  }
+
+  if (!(await hasColumn(executor, 'trabajadores', 'rol_sistema'))) {
+    await executor.query(
+      `ALTER TABLE trabajadores
+       ADD COLUMN rol_sistema ENUM('trabajador','encargado','inspector_sst','administrador') NOT NULL DEFAULT 'trabajador' AFTER subcargo_id`
+    );
+  }
+
+  // Sincronizar usuarios existentes hacia trabajadores (idempotente)
+  await executor.query(`
+    UPDATE trabajadores t
+    JOIN usuarios u ON u.empresa_id = t.empresa_id
+      AND ((t.email IS NOT NULL AND t.email = u.email) OR (t.cedula IS NOT NULL AND u.cedula IS NOT NULL AND t.cedula = u.cedula))
+    SET t.usuario_id = u.id,
+        t.rol_sistema = u.rol
+    WHERE t.usuario_id IS NULL
+      AND u.rol IN ('encargado', 'inspector_sst', 'administrador')
+  `);
+
+  await executor.query(`
+    INSERT INTO trabajadores (empresa_id, usuario_id, nombre, apellido, tipo_documento, cedula, telefono, email, rol_sistema, estado)
+    SELECT u.empresa_id, u.id, u.nombre, u.apellido, COALESCE(NULLIF(u.tipo_documento, ''), 'CC'),
+           COALESCE(NULLIF(u.cedula, ''), CONCAT('USR-', u.id)),
+           u.telefono, u.email, u.rol,
+           CASE WHEN u.estado = 'inactivo' THEN 'inactivo' ELSE 'activo' END
+    FROM usuarios u
+    LEFT JOIN trabajadores t ON t.usuario_id = u.id
+    WHERE t.id IS NULL
+      AND u.rol IN ('encargado', 'inspector_sst', 'administrador')
+  `);
 }
 
 async function runCli() {

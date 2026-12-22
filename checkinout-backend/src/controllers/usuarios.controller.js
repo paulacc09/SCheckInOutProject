@@ -4,15 +4,18 @@ const db = require('../config/db');
 const { success, error } = require('../utils/response');
 const { enviarCorreoBienvenida } = require('../utils/emails');
 
+const ROLES_PLATAFORMA = ['administrador', 'inspector_sst', 'encargado'];
+
 const listar = async (req, res) => {
   try {
     let query = `
       SELECT id, nombre, apellido, email, rol, obra_id, estado, cedula, tipo_documento, telefono
       FROM usuarios
       WHERE empresa_id = ?
+        AND rol IN ('administrador', 'inspector_sst', 'encargado')
     `;
     const params = [req.usuario.empresa_id];
-    if (req.query.rol) {
+    if (req.query.rol && ROLES_PLATAFORMA.includes(req.query.rol)) {
       query += ' AND rol = ?';
       params.push(req.query.rol);
     }
@@ -53,6 +56,25 @@ const crear = async (req, res) => {
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [empresaId, nombre, apellido, email, password_hash, rol, obraIdSanitized, cedula || null, tipo_documento || 'CC', telefono || null]
     );
+
+    // Sincronizar con Gestión de Personal (trabajadores)
+    const [trabExiste] = await db.query(
+      `SELECT id FROM trabajadores WHERE empresa_id = ? AND (email = ? OR (? IS NOT NULL AND cedula = ?)) LIMIT 1`,
+      [empresaId, email, cedula || null, cedula || null]
+    );
+    if (trabExiste.length) {
+      await db.query(
+        `UPDATE trabajadores SET usuario_id = ?, rol_sistema = ?, nombre = ?, apellido = ?, tipo_documento = ?, telefono = ?, email = ? WHERE id = ?`,
+        [result.insertId, rol, nombre, apellido, tipo_documento || 'CC', telefono || null, email, trabExiste[0].id]
+      );
+    } else {
+      await db.query(
+        `INSERT INTO trabajadores (empresa_id, usuario_id, nombre, apellido, tipo_documento, cedula, telefono, email, rol_sistema, estado)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'activo')`,
+        [empresaId, result.insertId, nombre, apellido, tipo_documento || 'CC', cedula || `USR-${result.insertId}`, telefono || null, email, rol]
+      );
+    }
+
     enviarCorreoBienvenida({ email, nombre, apellido, passwordTemporal }).catch(console.error);
     return success(res, { id: result.insertId }, 201);
   } catch (err) {
@@ -95,6 +117,15 @@ const actualizar = async (req, res) => {
       );
       if (!result.affectedRows) return error(res, 'Usuario no encontrado', 404);
     }
+
+    // Sincronizar cambios hacia trabajadores vinculados
+    await db.query(
+      `UPDATE trabajadores
+       SET nombre = ?, apellido = ?, rol_sistema = ?, cedula = COALESCE(NULLIF(?, ''), cedula), tipo_documento = ?, telefono = ?, estado = ?
+       WHERE usuario_id = ? AND empresa_id = ?`,
+      [nombre, apellido, rol, cedula || '', tipo_documento || 'CC', telefono || null, estado === 'inactivo' ? 'inactivo' : 'activo', id, empresaId]
+    );
+
     return success(res, { mensaje: 'Usuario actualizado' });
   } catch (err) {
     return error(res, err.message, 500);
@@ -103,6 +134,10 @@ const actualizar = async (req, res) => {
 
 const eliminar = async (req, res) => {
   try {
+    await db.query(
+      `UPDATE trabajadores SET usuario_id = NULL, rol_sistema = 'trabajador' WHERE usuario_id = ? AND empresa_id = ?`,
+      [req.params.id, req.usuario.empresa_id]
+    );
     const [result] = await db.query(
       'DELETE FROM usuarios WHERE id = ? AND empresa_id = ?',
       [req.params.id, req.usuario.empresa_id]

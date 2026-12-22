@@ -12,6 +12,27 @@ import { paginate } from "../../services/pagination";
 
 const PAGE_SIZE = 10;
 
+const ROLES_SISTEMA = [
+  { value: "trabajador", label: "Trabajador / Operario (sin acceso al sistema)" },
+  { value: "encargado", label: "Encargado (acceso al sistema)" },
+  { value: "inspector_sst", label: "Inspector SST (acceso al sistema)" },
+  { value: "administrador", label: "Administrador (acceso al sistema)" },
+];
+
+const etiquetaRolSistema = (rol) => {
+  if (rol === "administrador") return "Administrador";
+  if (rol === "inspector_sst") return "Inspector SST";
+  if (rol === "encargado") return "Encargado";
+  return "Trabajador";
+};
+
+const badgeRolSistema = (rol) => {
+  if (rol === "administrador") return "badge bg-blue-100 text-blue-800";
+  if (rol === "inspector_sst") return "badge bg-emerald-100 text-emerald-800";
+  if (rol === "encargado") return "badge bg-amber-100 text-amber-800";
+  return "badge badge-muted";
+};
+
 export default function Personal() {
   const nombreApellidoRegex = /^[A-Za-zÁÉÍÓÚáéíóúÑñÜü\s]{2,50}$/;
   const cedulaRegex = /^\d{5,15}$/;
@@ -36,7 +57,7 @@ export default function Personal() {
   const [form, setForm] = useState({
     nombre: "", apellido: "", cedula: "", telefono: "",
     email: "", contacto_emergencia_nombre: "", contacto_emergencia_celular: "",
-    subcargo_id: "", estado: "activo",
+    subcargo_id: "", rol_sistema: "trabajador", password: "", estado: "activo",
     tipo_documento: "CC", fecha_nacimiento: "", sexo: "", obra_id: "",
   });
   const [mostrarBiometrico, setMostrarBiometrico] = useState(false);
@@ -102,6 +123,15 @@ export default function Personal() {
     if (contactoCelularLimpio && !telefonoRegex.test(contactoCelularLimpio)) {
       nuevosErrores.contacto_emergencia_celular = "El celular debe tener solo números y entre 7 y 15 dígitos.";
     }
+    if (form.rol_sistema && form.rol_sistema !== "trabajador") {
+      if (!emailLimpio) {
+        nuevosErrores.email = "El correo es obligatorio para roles con acceso al sistema.";
+      }
+      const pwdLimpia = (form.password || "").trim();
+      if (pwdLimpia && pwdLimpia.length < 8) {
+        nuevosErrores.password = "La contraseña debe tener mínimo 8 caracteres.";
+      }
+    }
 
     return nuevosErrores;
   };
@@ -149,7 +179,7 @@ export default function Personal() {
     setForm({
       nombre: "", apellido: "", cedula: "", telefono: "", email: "",
       contacto_emergencia_nombre: "", contacto_emergencia_celular: "",
-      subcargo_id: "", estado: "activo", tipo_documento: "CC",
+      subcargo_id: "", rol_sistema: "trabajador", password: "", estado: "activo", tipo_documento: "CC",
       fecha_nacimiento: "", sexo: "", obra_id: "",
     });
     setOpenModal(true);
@@ -163,7 +193,8 @@ export default function Personal() {
       telefono: t.telefono || "", email: t.email || "",
       contacto_emergencia_nombre: t.contacto_emergencia_nombre || "",
       contacto_emergencia_celular: t.contacto_emergencia_celular || "",
-      subcargo_id: t.subcargo_id || "", estado: t.estado || "activo",
+      subcargo_id: t.subcargo_id || "", rol_sistema: t.rol_sistema || "trabajador", password: "",
+      estado: t.estado || "activo",
       tipo_documento: t.tipo_documento || "CC",
       fecha_nacimiento: t.fecha_nacimiento ? String(t.fecha_nacimiento).slice(0, 10) : "",
       sexo: t.sexo || "",
@@ -199,7 +230,7 @@ export default function Personal() {
         return;
       }
     } catch (err) {
-      alert(err.response?.data?.mensaje || "Error al guardar trabajador");
+      alert(err.response?.data?.message || err.response?.data?.mensaje || "Error al guardar trabajador");
     } finally {
       setSaving(false);
     }
@@ -278,6 +309,9 @@ export default function Personal() {
                     <SortTh col="subcargo_nombre" sortCol={sortCol} sortDir={sortDir} onSort={toggle}>
                       Cargo
                     </SortTh>
+                    <SortTh col="rol_sistema" sortCol={sortCol} sortDir={sortDir} onSort={toggle}>
+                      Rol
+                    </SortTh>
                     <SortTh col="obra_nombre" sortCol={sortCol} sortDir={sortDir} onSort={toggle}>
                       Obra
                     </SortTh>
@@ -294,6 +328,11 @@ export default function Personal() {
                       <td className="font-medium text-slate-800">{t.nombre} {t.apellido}</td>
                       <td className="font-mono text-xs">{t.cedula}</td>
                       <td className="text-slate-600">{t.subcargo || t.subcargo_nombre || t.cargo || "—"}</td>
+                      <td>
+                        <span className={badgeRolSistema(t.rol_sistema)}>
+                          {etiquetaRolSistema(t.rol_sistema)}
+                        </span>
+                      </td>
                       <td className="text-slate-600">{t.obra_nombre || "—"}</td>
                       <td>
                         <span className={t.estado === "activo" ? "badge badge-success" : "badge badge-muted"}>
@@ -426,12 +465,24 @@ export default function Personal() {
             )}
           </div>
           <div className="sm:col-span-6">
-            <label className="label">Asignación y cargo</label>
+            <label className="label">Asignación, cargo y rol</label>
+          </div>
+          <div className="sm:col-span-3">
+            <label className="label">Rol en el sistema</label>
+            <select
+              className="select"
+              value={form.rol_sistema}
+              onChange={(e) => onFieldChange("rol_sistema", e.target.value)}
+            >
+              {ROLES_SISTEMA.map((r) => (
+                <option key={r.value} value={r.value}>{r.label}</option>
+              ))}
+            </select>
           </div>
           <div className="sm:col-span-3">
             <label className="label">Cargo</label>
             <select className="select" value={form.subcargo_id} onChange={(e) => onFieldChange("subcargo_id", e.target.value)}>
-              <option value="">Seleccionar cargo</option>
+              <option value="">Seleccionar cargo (opcional)</option>
               {subcargos.map((s) => (
                 <option key={s.id} value={s.id}>{s.nombre}</option>
               ))}
@@ -446,6 +497,23 @@ export default function Personal() {
               ))}
             </select>
           </div>
+          {form.rol_sistema !== "trabajador" && (
+            <div className="sm:col-span-3">
+              <label className="label">Contraseña de acceso</label>
+              <input
+                type="password"
+                className="input"
+                placeholder={
+                  editing?.usuario_id
+                    ? "Dejar vacío para mantener la actual"
+                    : "Opcional (si se omite, se envía por correo)"
+                }
+                value={form.password}
+                onChange={(e) => onFieldChange("password", e.target.value)}
+              />
+              {errores.password && <p className="text-xs text-red-600 mt-1">{errores.password}</p>}
+            </div>
+          )}
           {editing && (
             <div className="sm:col-span-3">
               <label className="label">Estado</label>
@@ -474,6 +542,7 @@ export default function Personal() {
               <div><span className="text-slate-500 block text-xs">Teléfono</span><span>{viewing.telefono || "—"}</span></div>
               <div><span className="text-slate-500 block text-xs">Correo</span><span>{viewing.email || "—"}</span></div>
               <div><span className="text-slate-500 block text-xs">Cargo</span><span>{viewing.subcargo || viewing.subcargo_nombre || "—"}</span></div>
+              <div><span className="text-slate-500 block text-xs">Rol en el sistema</span><span className="font-medium">{etiquetaRolSistema(viewing.rol_sistema)}</span></div>
               <div><span className="text-slate-500 block text-xs">Obra</span><span>{viewing.obra_nombre || "—"}</span></div>
               <div><span className="text-slate-500 block text-xs">Fecha de nacimiento</span><span>{viewing.fecha_nacimiento ? String(viewing.fecha_nacimiento).slice(0, 10) : "—"}</span></div>
               <div><span className="text-slate-500 block text-xs">Sexo</span><span>{viewing.sexo || "—"}</span></div>
