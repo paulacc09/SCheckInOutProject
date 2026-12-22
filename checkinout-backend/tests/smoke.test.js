@@ -9,6 +9,7 @@ const jwt = require('jsonwebtoken');
 
 const app = require('../app');
 const { success, error } = require('../src/utils/response');
+const { runMigrations } = require('../src/config/migrate');
 
 let server;
 let baseUrl;
@@ -165,5 +166,36 @@ describe('SCheckInOut Backend Smoke Tests', () => {
     const badPhoneBody = await badPhoneRes.json();
     assert.equal(badPhoneBody.ok, false);
     assert.match(badPhoneBody.message, /celular del contacto de emergencia/i);
+  });
+
+  test('runMigrations aplica 001, 002 y 003 solo cuando faltan columnas', async () => {
+    const executed = [];
+    const mockMissing = {
+      async query(sql) {
+        executed.push(sql);
+        if (sql.includes('INFORMATION_SCHEMA.COLUMNS')) {
+          return [[{ total: 0 }]];
+        }
+        return [[]];
+      }
+    };
+    await runMigrations(mockMissing);
+    assert.ok(executed.some((s) => s.includes('ADD COLUMN encargado_id')));
+    assert.ok(executed.some((s) => s.includes('CREATE TABLE IF NOT EXISTS traspasos')));
+    assert.ok(executed.some((s) => s.includes('ADD COLUMN contacto_emergencia_nombre')));
+    assert.ok(executed.some((s) => s.includes('ADD COLUMN contacto_emergencia_celular')));
+
+    const executedPresent = [];
+    const mockPresent = {
+      async query(sql) {
+        executedPresent.push(sql);
+        if (sql.includes('INFORMATION_SCHEMA.COLUMNS')) {
+          return [[{ total: 1 }]];
+        }
+        return [[]];
+      }
+    };
+    await runMigrations(mockPresent);
+    assert.equal(executedPresent.some((s) => s.includes('ALTER TABLE')), false);
   });
 });

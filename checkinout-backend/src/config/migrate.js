@@ -1,0 +1,77 @@
+const hasColumn = async (executor, tableName, columnName) => {
+  const [rows] = await executor.query(
+    `SELECT COUNT(*) AS total
+     FROM INFORMATION_SCHEMA.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE()
+       AND TABLE_NAME = ?
+       AND COLUMN_NAME = ?`,
+    [tableName, columnName]
+  );
+  return Number(rows[0]?.total || 0) > 0;
+};
+
+/**
+ * Ejecuta de forma idempotente las migraciones 001, 002 y 003.
+ * Acepta un pool o conexión compatible con mysql2/promise (`.query()`).
+ */
+async function runMigrations(executor) {
+  if (!(await hasColumn(executor, 'obras', 'encargado_id'))) {
+    await executor.query(
+      `ALTER TABLE obras
+       ADD COLUMN encargado_id INT NULL AFTER responsable_sst_id,
+       ADD CONSTRAINT fk_obras_encargado
+         FOREIGN KEY (encargado_id) REFERENCES usuarios(id)
+         ON DELETE SET NULL ON UPDATE CASCADE`
+    );
+  }
+
+  await executor.query(`
+    CREATE TABLE IF NOT EXISTS traspasos (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      empresa_id INT NOT NULL,
+      trabajador_id INT NOT NULL,
+      obra_origen_id INT NOT NULL,
+      obra_destino_id INT NOT NULL,
+      solicitado_por INT NOT NULL,
+      aprobado_por INT NULL,
+      estado ENUM('pendiente', 'aprobado', 'rechazado') NOT NULL DEFAULT 'pendiente',
+      motivo TEXT NULL,
+      observaciones TEXT NULL,
+      fecha_traspaso DATE NULL,
+      fecha_resolucion TIMESTAMP NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      INDEX idx_traspasos_empresa_estado (empresa_id, estado),
+      INDEX idx_traspasos_trabajador (trabajador_id),
+      CONSTRAINT fk_traspasos_empresa FOREIGN KEY (empresa_id) REFERENCES empresas(id) ON DELETE CASCADE,
+      CONSTRAINT fk_traspasos_trabajador FOREIGN KEY (trabajador_id) REFERENCES trabajadores(id) ON DELETE CASCADE,
+      CONSTRAINT fk_traspasos_obra_origen FOREIGN KEY (obra_origen_id) REFERENCES obras(id) ON DELETE CASCADE,
+      CONSTRAINT fk_traspasos_obra_destino FOREIGN KEY (obra_destino_id) REFERENCES obras(id) ON DELETE CASCADE,
+      CONSTRAINT fk_traspasos_solicitado FOREIGN KEY (solicitado_por) REFERENCES usuarios(id) ON DELETE RESTRICT,
+      CONSTRAINT fk_traspasos_aprobado FOREIGN KEY (aprobado_por) REFERENCES usuarios(id) ON DELETE SET NULL
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+
+  if (!(await hasColumn(executor, 'trabajadores', 'contacto_emergencia_nombre'))) {
+    await executor.query(
+      `ALTER TABLE trabajadores
+       ADD COLUMN contacto_emergencia_nombre VARCHAR(150) NULL AFTER email`
+    );
+  }
+
+  if (!(await hasColumn(executor, 'trabajadores', 'contacto_emergencia_celular'))) {
+    await executor.query(
+      `ALTER TABLE trabajadores
+       ADD COLUMN contacto_emergencia_celular VARCHAR(30) NULL AFTER contacto_emergencia_nombre`
+    );
+  }
+}
+
+async function runCli() {
+  const pool = require('./db');
+  await runMigrations(pool);
+  console.log('✅ Migraciones 001, 002 y 003 verificadas/aplicadas');
+  await pool.end();
+}
+
+module.exports = { runMigrations, runCli };

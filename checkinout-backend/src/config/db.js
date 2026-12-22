@@ -1,5 +1,6 @@
 const mysql = require('mysql2/promise');
 require('dotenv').config();
+const { runMigrations } = require('./migrate');
 
 const pool = mysql.createPool({
   host: process.env.DB_HOST,
@@ -17,9 +18,15 @@ const pool = mysql.createPool({
 
 if (process.env.SKIP_DB_INIT_CHECK !== 'true') {
   pool.getConnection()
-    .then(conn => {
+    .then(async conn => {
       console.log('✅ Conexión a MySQL exitosa');
       conn.release();
+      try {
+        await runMigrations(pool);
+        console.log('✅ Migraciones de BD verificadas');
+      } catch (migErr) {
+        console.error('⚠️ Error verificando migraciones:', migErr.message);
+      }
     })
     .catch(err => {
       console.error('❌ Error conectando a MySQL:', err.message);

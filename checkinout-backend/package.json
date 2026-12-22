@@ -5,6 +5,7 @@
   "main": "server.js",
   "scripts": {
     "test": "node tests/smoke.test.js",
+    "migrate": "node -e \"process.env.SKIP_DB_INIT_CHECK='true'; require('./src/config/migrate').runCli().catch(e => { console.error(e); process.exit(1); })\"",
     "dev": "nodemon server.js",
     "start": "node server.js"
   },
