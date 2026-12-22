@@ -185,7 +185,12 @@ export default function Personal() {
       const { data } = await api.get("/trabajadores", { params: { limit: 5000 } });
       setTrabajadores(Array.isArray(data) ? data : data.trabajadores ?? data.data?.trabajadores ?? data.data ?? []);
     } catch (err) {
-      setError(err.response?.data?.mensaje || "No se pudo cargar el personal");
+      setError(
+        err.response?.data?.message ||
+          err.response?.data?.mensaje ||
+          err.message ||
+          "No se pudo cargar el personal"
+      );
     } finally {
       setLoading(false);
     }

@@ -250,10 +250,7 @@ const listar = async (req, res) => {
       limit: limitNum,
     });
   } catch (err) {
-    await conn.rollback();
     return error(res, err.message, 500);
-  } finally {
-    conn.release();
   }
 };
 
@@ -274,10 +271,7 @@ const obtener = async (req, res) => {
     if (!rows.length) return error(res, 'Trabajador no encontrado', 404);
     return success(res, rows[0]);
   } catch (err) {
-    await conn.rollback();
     return error(res, err.message, 500);
-  } finally {
-    conn.release();
   }
 };
 
@@ -705,10 +699,7 @@ const cambiarEstado = async (req, res) => {
     );
     return success(res, { mensaje: 'Estado actualizado' });
   } catch (err) {
-    await conn.rollback();
     return error(res, err.message, 500);
-  } finally {
-    conn.release();
   }
 };
 
@@ -723,10 +714,7 @@ const buscarPorCedula = async (req, res) => {
     if (!rows.length) return error(res, 'Trabajador no encontrado', 404);
     return success(res, rows[0]);
   } catch (err) {
-    await conn.rollback();
     return error(res, err.message, 500);
-  } finally {
-    conn.release();
   }
 };
 
@@ -747,10 +735,7 @@ const guardarDescriptor = async (req, res) => {
     );
     return success(res, { mensaje: 'Descriptor facial guardado' });
   } catch (err) {
-    await conn.rollback();
     return error(res, err.message, 500);
-  } finally {
-    conn.release();
   }
 };
 
@@ -795,10 +780,7 @@ const identificarPorDescriptor = async (req, res) => {
       distancia: menorDistancia
     });
   } catch (err) {
-    await conn.rollback();
     return error(res, err.message, 500);
-  } finally {
-    conn.release();
   }
 };
 

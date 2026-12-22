@@ -412,4 +412,36 @@ describe('SCheckInOut Backend Smoke Tests', () => {
     assert.equal(shortBody.ok, false);
     assert.match(shortBody.message, /entre 2 y 80 caracteres/i);
   });
+
+  test('GET /api/trabajadores?limit=5000 responde 200 sin ReferenceError con db mockeada', async () => {
+    const db = require('../src/config/db');
+    const origQuery = db.query.bind(db);
+    db.query = async (sql) => {
+      if (String(sql).includes('COUNT(DISTINCT t.id)')) {
+        return [[{ total: 2 }]];
+      }
+      return [[
+        { id: 1, nombre: 'Ana', apellido: 'Gomez', cedula: '1001', estado: 'activo', rol_sistema: 'trabajador' },
+        { id: 2, nombre: 'Luis', apellido: 'Diaz', cedula: '1002', estado: 'activo', rol_sistema: 'encargado' }
+      ]];
+    };
+    try {
+      const token = jwt.sign(
+        { id: 1, rol: 'administrador', empresa_id: 1, email: 'admin@test.com' },
+        process.env.JWT_SECRET,
+        { expiresIn: '1h' }
+      );
+      const res = await fetch(`${baseUrl}/api/trabajadores?limit=5000`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      assert.equal(res.status, 200);
+      const body = await res.json();
+      assert.equal(body.ok, true);
+      assert.equal(body.data.total, 2);
+      assert.equal(body.data.limit, 5000);
+      assert.equal(body.data.trabajadores.length, 2);
+    } finally {
+      db.query = origQuery;
+    }
+  });
 });
