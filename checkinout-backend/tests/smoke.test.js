@@ -10,6 +10,12 @@ const jwt = require('jsonwebtoken');
 const app = require('../app');
 const { success, error } = require('../src/utils/response');
 const { runMigrations } = require('../src/config/migrate');
+const ExcelJS = require('exceljs');
+const {
+  PLANTILLA_COLUMNAS,
+  construirPlantillaWorkbook,
+  parsearYValidarPlantilla
+} = require('../src/utils/trabajadoresExcel');
 
 let server;
 let baseUrl;
@@ -241,5 +247,54 @@ describe('SCheckInOut Backend Smoke Tests', () => {
     const missingEmailBody = await missingEmailRes.json();
     assert.equal(missingEmailBody.ok, false);
     assert.match(missingEmailBody.message, /correo electrónico es obligatorio/i);
+  });
+
+  test('trabajadoresExcel genera plantilla oficial y rechaza columnas extra o faltantes', async () => {
+    const wb = await construirPlantillaWorkbook();
+    const buf = await wb.xlsx.writeBuffer();
+    const parsedOk = await parsearYValidarPlantilla(buf);
+    assert.equal(parsedOk.ok, true);
+    assert.equal(parsedOk.filas.length, 1);
+    assert.equal(parsedOk.filas[0].nombre, 'Juan');
+    assert.equal(parsedOk.filas[0].fecha_nacimiento, '1992-05-14');
+
+    // Plantilla con columna extra debe ser rechazada
+    const badWb = new ExcelJS.Workbook();
+    const badSheet = badWb.addWorksheet('Trabajadores');
+    badSheet.addRow([...PLANTILLA_COLUMNAS, 'columna_extra']);
+    badSheet.addRow(['Ana', 'Lopez', 'CC', '1000200300']);
+    const badBuf = await badWb.xlsx.writeBuffer();
+    const parsedBad = await parsearYValidarPlantilla(badBuf);
+    assert.equal(parsedBad.ok, false);
+    assert.match(parsedBad.message, /Estructura de plantilla inválida/i);
+
+    // Endpoint HTTP GET /api/trabajadores/plantilla responde .xlsx válido
+    const token = jwt.sign(
+      { id: 1, rol: 'administrador', empresa_id: 1, email: 'admin@test.com' },
+      process.env.JWT_SECRET,
+      { expiresIn: '1h' }
+    );
+    const dlRes = await fetch(`${baseUrl}/api/trabajadores/plantilla`, {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    assert.equal(dlRes.status, 200);
+    assert.match(dlRes.headers.get('content-type'), /spreadsheetml\.sheet/);
+
+    // Endpoint HTTP POST /api/trabajadores/importar rechaza archivo con columnas inválidas
+    const fd = new FormData();
+    fd.append(
+      'archivo',
+      new Blob([badBuf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
+      'invalido.xlsx'
+    );
+    const impRes = await fetch(`${baseUrl}/api/trabajadores/importar`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: fd
+    });
+    assert.equal(impRes.status, 400);
+    const impBody = await impRes.json();
+    assert.equal(impBody.ok, false);
+    assert.match(impBody.message, /Estructura de plantilla inválida/i);
   });
 });

@@ -5,6 +5,10 @@ const { success, error } = require('../utils/response');
 const { crearNotificacion } = require('../utils/notificaciones');
 const { obtenerNombreCompleto } = require('../utils/usuario');
 const { enviarCorreoBienvenida } = require('../utils/emails');
+const {
+  construirPlantillaWorkbook,
+  parsearYValidarPlantilla
+} = require('../utils/trabajadoresExcel');
 
 const sanitizeOptional = (value) => (value ? value : null);
 const cedulaRegex = /^\d{5,15}$/;
@@ -16,7 +20,7 @@ const sexosValidos = ['M', 'F', 'Otro'];
 const ROLES_SISTEMA = ['trabajador', 'encargado', 'inspector_sst', 'administrador'];
 const ROLES_PLATAFORMA = ['encargado', 'inspector_sst', 'administrador'];
 
-const validarDatosTrabajador = ({
+const validarCamposTrabajador = ({
   nombre,
   apellido,
   cedula,
@@ -30,7 +34,7 @@ const validarDatosTrabajador = ({
   rol_sistema,
   password,
   requierePasswordAlCrear
-}, res) => {
+}) => {
   const nombreLimpio = String(nombre || '').trim();
   const apellidoLimpio = String(apellido || '').trim();
   const cedulaLimpia = String(cedula || '').trim();
@@ -44,54 +48,42 @@ const validarDatosTrabajador = ({
   const passwordLimpia = password ? String(password).trim() : '';
 
   if (!ROLES_SISTEMA.includes(rolFinal)) {
-    error(res, 'El rol asignado es inválido. Debe ser trabajador, encargado, inspector_sst o administrador.', 400);
-    return false;
+    return 'El rol asignado es inválido. Debe ser trabajador, encargado, inspector_sst o administrador.';
   }
   if (ROLES_PLATAFORMA.includes(rolFinal)) {
     if (!emailLimpio || !emailRegex.test(emailLimpio)) {
-      error(res, 'El correo electrónico es obligatorio para roles con acceso al sistema.', 400);
-      return false;
+      return 'El correo electrónico es obligatorio para roles con acceso al sistema.';
     }
     if ((requierePasswordAlCrear || passwordLimpia) && passwordLimpia.length > 0 && passwordLimpia.length < 8) {
-      error(res, 'La contraseña debe tener mínimo 8 caracteres.', 400);
-      return false;
+      return 'La contraseña debe tener mínimo 8 caracteres.';
     }
   }
-
   if (!nombreApellidoRegex.test(nombreLimpio)) {
-    error(res, 'El nombre debe tener entre 2 y 50 caracteres y solo contener letras y espacios.', 400);
-    return false;
+    return 'El nombre debe tener entre 2 y 50 caracteres y solo contener letras y espacios.';
   }
   if (!nombreApellidoRegex.test(apellidoLimpio)) {
-    error(res, 'El apellido debe tener entre 2 y 50 caracteres y solo contener letras y espacios.', 400);
-    return false;
+    return 'El apellido debe tener entre 2 y 50 caracteres y solo contener letras y espacios.';
   }
   if (!cedulaRegex.test(cedulaLimpia)) {
-    error(res, 'La cédula debe contener solo números y tener entre 5 y 15 dígitos.', 400);
-    return false;
+    return 'La cédula debe contener solo números y tener entre 5 y 15 dígitos.';
   }
   if (telefonoLimpio && !telefonoRegex.test(telefonoLimpio)) {
-    error(res, 'El teléfono debe contener solo números y tener entre 7 y 15 dígitos.', 400);
-    return false;
+    return 'El teléfono debe contener solo números y tener entre 7 y 15 dígitos.';
   }
   if (emailLimpio && !emailRegex.test(emailLimpio)) {
-    error(res, 'El email debe tener un formato válido (usuario@dominio).', 400);
-    return false;
+    return 'El email debe tener un formato válido (usuario@dominio).';
   }
   if (!tiposDocumentoValidos.includes(tipoDocumentoFinal)) {
-    error(res, 'El tipo de documento es inválido. Debe ser CC, CE, Pasaporte, TI o PEP.', 400);
-    return false;
+    return 'El tipo de documento es inválido. Debe ser CC, CE, Pasaporte, TI o PEP.';
   }
   if (sexoLimpio && !sexosValidos.includes(sexoLimpio)) {
-    error(res, 'El sexo es inválido. Debe ser M, F u Otro.', 400);
-    return false;
+    return 'El sexo es inválido. Debe ser M, F u Otro.';
   }
   if (fecha_nacimiento) {
     const fechaLimpia = String(fecha_nacimiento).trim();
     const fechaNac = new Date(fechaLimpia.includes('T') ? fechaLimpia : `${fechaLimpia}T00:00:00`);
     if (isNaN(fechaNac.getTime())) {
-      error(res, 'La fecha de nacimiento no es válida', 400);
-      return false;
+      return 'La fecha de nacimiento no es válida';
     }
     const hoy = new Date();
     let edad = hoy.getFullYear() - fechaNac.getFullYear();
@@ -100,16 +92,22 @@ const validarDatosTrabajador = ({
       edad--;
     }
     if (edad < 18) {
-      error(res, 'El trabajador debe ser mayor de 18 años', 400);
-      return false;
+      return 'El trabajador debe ser mayor de 18 años';
     }
   }
   if (contactoNombreLimpio && (contactoNombreLimpio.length < 2 || contactoNombreLimpio.length > 150)) {
-    error(res, 'El nombre del contacto de emergencia debe tener entre 2 y 150 caracteres.', 400);
-    return false;
+    return 'El nombre del contacto de emergencia debe tener entre 2 y 150 caracteres.';
   }
   if (contactoCelularLimpio && !telefonoRegex.test(contactoCelularLimpio)) {
-    error(res, 'El celular del contacto de emergencia debe contener solo números y tener entre 7 y 15 dígitos.', 400);
+    return 'El celular del contacto de emergencia debe contener solo números y tener entre 7 y 15 dígitos.';
+  }
+  return null;
+};
+
+const validarDatosTrabajador = (datos, res) => {
+  const errMsg = validarCamposTrabajador(datos);
+  if (errMsg) {
+    error(res, errMsg, 400);
     return false;
   }
   return true;
@@ -744,4 +742,248 @@ const identificarPorDescriptor = async (req, res) => {
   }
 };
 
-module.exports = { listar, obtener, crear, actualizar, cambiarEstado, buscarPorCedula, guardarDescriptor, identificarPorDescriptor };
+const descargarPlantilla = async (req, res) => {
+  try {
+    const workbook = await construirPlantillaWorkbook();
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    );
+    res.setHeader(
+      'Content-Disposition',
+      'attachment; filename="plantilla_trabajadores.xlsx"'
+    );
+    await workbook.xlsx.write(res);
+    return res.end();
+  } catch (err) {
+    return error(res, err.message, 500);
+  }
+};
+
+const importarExcel = async (req, res) => {
+  if (!req.file || !req.file.buffer) {
+    return error(res, 'Debes adjuntar un archivo Excel (.xlsx).', 400);
+  }
+
+  const parsed = await parsearYValidarPlantilla(req.file.buffer);
+  if (!parsed.ok) {
+    return error(res, parsed.message, 400);
+  }
+
+  const empresaId = req.usuario.empresa_id;
+  const errores = [];
+  const cedulasVistas = new Set();
+  let importados = 0;
+
+  try {
+    const [subcargosRows] = await db.query('SELECT id, nombre FROM subcargos WHERE estado = 1');
+    const subcargoMap = new Map(
+      subcargosRows.map((s) => [String(s.nombre || '').trim().toLowerCase(), s.id])
+    );
+
+    const [obrasRows] = await db.query(
+      'SELECT id, codigo, nombre FROM obras WHERE empresa_id = ?',
+      [empresaId]
+    );
+    const obraMap = new Map();
+    for (const o of obrasRows) {
+      if (o.codigo) obraMap.set(String(o.codigo).trim().toLowerCase(), o.id);
+      if (o.nombre) obraMap.set(String(o.nombre).trim().toLowerCase(), o.id);
+    }
+
+    for (const fila of parsed.filas) {
+      const nFila = fila._fila;
+      const rolFinal = fila.rol ? String(fila.rol).trim() : 'trabajador';
+      const tipoDocFinal = fila.tipo_documento || 'CC';
+      const cedulaLimpia = String(fila.cedula || '').trim();
+
+      const errMsg = validarCamposTrabajador({
+        nombre: fila.nombre,
+        apellido: fila.apellido,
+        cedula: cedulaLimpia,
+        telefono: fila.telefono,
+        email: fila.email,
+        tipo_documento: tipoDocFinal,
+        sexo: fila.sexo,
+        fecha_nacimiento: fila.fecha_nacimiento,
+        contacto_emergencia_nombre: fila.contacto_emergencia_nombre,
+        contacto_emergencia_celular: fila.contacto_emergencia_celular,
+        rol_sistema: rolFinal,
+        password: '',
+        requierePasswordAlCrear: false
+      });
+
+      if (errMsg) {
+        errores.push({ fila: nFila, cedula: cedulaLimpia || '—', motivo: errMsg });
+        continue;
+      }
+
+      if (cedulasVistas.has(cedulaLimpia)) {
+        errores.push({
+          fila: nFila,
+          cedula: cedulaLimpia,
+          motivo: 'Cédula duplicada dentro del mismo archivo Excel.'
+        });
+        continue;
+      }
+      cedulasVistas.add(cedulaLimpia);
+
+      let subcargoId = null;
+      if (fila.cargo) {
+        const foundSubcargo = subcargoMap.get(fila.cargo.toLowerCase());
+        if (!foundSubcargo) {
+          errores.push({
+            fila: nFila,
+            cedula: cedulaLimpia,
+            motivo: `El cargo "${fila.cargo}" no existe en el catálogo.`
+          });
+          continue;
+        }
+        subcargoId = foundSubcargo;
+      }
+
+      let obraId = null;
+      if (fila.obra) {
+        const foundObra = obraMap.get(fila.obra.toLowerCase());
+        if (!foundObra) {
+          errores.push({
+            fila: nFila,
+            cedula: cedulaLimpia,
+            motivo: `La obra "${fila.obra}" no existe en tu empresa.`
+          });
+          continue;
+        }
+        obraId = foundObra;
+      }
+
+      const conn = await db.getConnection();
+      let passwordTemporalParaCorreo = null;
+      try {
+        await conn.beginTransaction();
+
+        const [dupCedula] = await conn.query(
+          'SELECT id FROM trabajadores WHERE cedula = ? AND empresa_id = ? LIMIT 1',
+          [cedulaLimpia, empresaId]
+        );
+        if (dupCedula.length) {
+          await conn.rollback();
+          errores.push({
+            fila: nFila,
+            cedula: cedulaLimpia,
+            motivo: 'La cédula ya está registrada en la empresa.'
+          });
+          continue;
+        }
+
+        const emailSanitized = sanitizeOptional(fila.email);
+        const telefonoSanitized = sanitizeOptional(fila.telefono);
+        let usuarioId = null;
+
+        if (ROLES_PLATAFORMA.includes(rolFinal)) {
+          const [dupEmail] = await conn.query(
+            'SELECT id FROM usuarios WHERE email = ? LIMIT 1',
+            [emailSanitized]
+          );
+          if (dupEmail.length) {
+            await conn.rollback();
+            errores.push({
+              fila: nFila,
+              cedula: cedulaLimpia,
+              motivo: `El correo ${emailSanitized} ya está registrado en usuarios.`
+            });
+            continue;
+          }
+
+          passwordTemporalParaCorreo = crypto.randomBytes(6).toString('hex');
+          const passwordHash = await bcrypt.hash(passwordTemporalParaCorreo, 10);
+          const [userRes] = await conn.query(
+            `INSERT INTO usuarios (empresa_id, nombre, apellido, email, password_hash, rol, obra_id, cedula, tipo_documento, telefono, estado)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'activo')`,
+            [
+              empresaId,
+              fila.nombre,
+              fila.apellido,
+              emailSanitized,
+              passwordHash,
+              rolFinal,
+              rolFinal === 'administrador' ? null : obraId,
+              cedulaLimpia,
+              tipoDocFinal,
+              telefonoSanitized
+            ]
+          );
+          usuarioId = userRes.insertId;
+        }
+
+        const [trabRes] = await conn.query(
+          `INSERT INTO trabajadores (empresa_id, usuario_id, nombre, apellido, tipo_documento, cedula, fecha_nacimiento, sexo, telefono, email, contacto_emergencia_nombre, contacto_emergencia_celular, subcargo_id, rol_sistema)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            empresaId,
+            usuarioId,
+            fila.nombre,
+            fila.apellido,
+            tipoDocFinal,
+            cedulaLimpia,
+            sanitizeOptional(fila.fecha_nacimiento),
+            sanitizeOptional(fila.sexo),
+            telefonoSanitized,
+            emailSanitized,
+            sanitizeOptional(fila.contacto_emergencia_nombre),
+            sanitizeOptional(fila.contacto_emergencia_celular),
+            subcargoId,
+            rolFinal
+          ]
+        );
+
+        await asignarObraSiCorresponde({
+          trabajadorId: trabRes.insertId,
+          obraId,
+          executor: conn
+        });
+        await conn.commit();
+        importados++;
+
+        if (passwordTemporalParaCorreo && emailSanitized) {
+          enviarCorreoBienvenida({
+            email: emailSanitized,
+            nombre: fila.nombre,
+            apellido: fila.apellido,
+            passwordTemporal: passwordTemporalParaCorreo
+          }).catch(console.error);
+        }
+      } catch (rowErr) {
+        await conn.rollback();
+        errores.push({
+          fila: nFila,
+          cedula: cedulaLimpia,
+          motivo: rowErr.code === 'ER_DUP_ENTRY' ? 'Registro duplicado en base de datos.' : rowErr.message
+        });
+      } finally {
+        conn.release();
+      }
+    }
+
+    return success(res, {
+      total_filas: parsed.filas.length,
+      importados,
+      fallidos: errores.length,
+      errores
+    });
+  } catch (err) {
+    return error(res, err.message, 500);
+  }
+};
+
+module.exports = {
+  listar,
+  obtener,
+  crear,
+  actualizar,
+  cambiarEstado,
+  buscarPorCedula,
+  guardarDescriptor,
+  identificarPorDescriptor,
+  descargarPlantilla,
+  importarExcel
+};
