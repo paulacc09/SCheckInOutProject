@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Loader2, Pencil, Plus, Search } from "lucide-react";
+import { AlertCircle, Download, FileSpreadsheet, Loader2, Pencil, Plus, Search, Upload } from "lucide-react";
 import api from "../../api/axios";
 import TopBar from "../../components/TopBar";
 import Modal from "../../components/Modal";
@@ -8,6 +8,14 @@ import FlashBanner from "../../components/FlashBanner";
 import SortTh from "../../components/SortTh";
 import { useSortable } from "../../hooks/useSortable";
 import { paginate } from "../../services/pagination";
+import {
+  descargarPlantilla,
+  exportarExcel,
+  importarExcel,
+  extraerMensajeErrorBlob,
+  extraerNombreArchivo,
+  fechaHoyIso,
+} from "../../services/obrasService";
 import { normalizarTitleCase } from "../../utils/texto";
 
 const PAGE_SIZE = 8;
@@ -34,6 +42,13 @@ export default function Obras() {
   const [editingId, setEditingId] = useState(null);
   const [saving, setSaving] = useState(false);
   const [formErr, setFormErr] = useState({});
+  const [descargandoPlantilla, setDescargandoPlantilla] = useState(false);
+  const [exportandoExcel, setExportandoExcel] = useState(false);
+  const [openImportModal, setOpenImportModal] = useState(false);
+  const [archivoExcel, setArchivoExcel] = useState(null);
+  const [importando, setImportando] = useState(false);
+  const [importError, setImportError] = useState("");
+  const [importResultado, setImportResultado] = useState(null);
   const [form, setForm] = useState({
     codigo: "",
     nombre: "",
@@ -221,14 +236,144 @@ export default function Obras() {
     }
   };
 
+  const descargarPlantillaExcel = async () => {
+    setDescargandoPlantilla(true);
+    setFlash(null);
+    let url = null;
+    try {
+      const response = await descargarPlantilla();
+      const nombreArchivo = extraerNombreArchivo(response.headers, "plantilla_obras.xlsx");
+      url = window.URL.createObjectURL(
+        new Blob([response.data], {
+          type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        })
+      );
+      const link = document.createElement("a");
+      link.href = url;
+      link.setAttribute("download", nombreArchivo);
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    } catch (err) {
+      const msg = await extraerMensajeErrorBlob(err, "No se pudo descargar la plantilla de obras");
+      setFlash({ type: "error", message: msg });
+    } finally {
+      if (url) window.URL.revokeObjectURL(url);
+      setDescargandoPlantilla(false);
+    }
+  };
+
+  const exportarBaseDatosExcel = async () => {
+    setExportandoExcel(true);
+    setFlash(null);
+    let url = null;
+    try {
+      const response = await exportarExcel();
+      const fallbackNombre = `base-datos-obras-${fechaHoyIso()}.xlsx`;
+      const nombreArchivo = extraerNombreArchivo(response.headers, fallbackNombre);
+      url = window.URL.createObjectURL(
+        new Blob([response.data], {
+          type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        })
+      );
+      const link = document.createElement("a");
+      link.href = url;
+      link.setAttribute("download", nombreArchivo);
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    } catch (err) {
+      const msg = await extraerMensajeErrorBlob(err, "No se pudo exportar la base de datos de obras");
+      setFlash({ type: "error", message: msg });
+    } finally {
+      if (url) window.URL.revokeObjectURL(url);
+      setExportandoExcel(false);
+    }
+  };
+
+  const abrirImportarExcel = () => {
+    setArchivoExcel(null);
+    setImportError("");
+    setImportResultado(null);
+    setOpenImportModal(true);
+  };
+
+  const onImportarExcel = async (ev) => {
+    ev.preventDefault();
+    if (!archivoExcel) {
+      setImportError("Selecciona un archivo .xlsx antes de importar.");
+      return;
+    }
+    setImportando(true);
+    setImportError("");
+    setImportResultado(null);
+    try {
+      const { data } = await importarExcel(archivoExcel);
+      if (data?.ok === false) {
+        setImportError(data.message || "Error al importar el archivo.");
+        return;
+      }
+      const res = data?.data ?? data;
+      setImportResultado(res);
+      if ((res?.importados ?? res?.creados ?? 0) > 0) {
+        await cargar();
+        await cargarStats();
+      }
+    } catch (err) {
+      setImportError(
+        err.response?.data?.message ||
+          err.response?.data?.mensaje ||
+          err.message ||
+          "No se pudo procesar el archivo Excel."
+      );
+    } finally {
+      setImportando(false);
+    }
+  };
+
   return (
     <>
       <TopBar
         title="Mis Obras"
         right={
-          <button type="button" className="btn text-white" style={{ background: "#1e3a6e" }} onClick={openCreate}>
-            <Plus className="w-4 h-4" /> Crear Obra
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={descargarPlantillaExcel}
+              disabled={descargandoPlantilla}
+              className="btn btn-outline"
+            >
+              {descargandoPlantilla ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Download className="w-4 h-4" />
+              )}
+              Descargar Plantilla
+            </button>
+            <button
+              type="button"
+              onClick={exportarBaseDatosExcel}
+              disabled={exportandoExcel}
+              className="btn btn-outline"
+            >
+              {exportandoExcel ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <FileSpreadsheet className="w-4 h-4" />
+              )}
+              {exportandoExcel ? "Exportando..." : "Descargar BD"}
+            </button>
+            <button
+              type="button"
+              onClick={abrirImportarExcel}
+              className="btn btn-outline"
+            >
+              <Upload className="w-4 h-4" /> Importar Excel
+            </button>
+            <button type="button" className="btn text-white" style={{ background: "#1e3a6e" }} onClick={openCreate}>
+              <Plus className="w-4 h-4" /> Crear Obra
+            </button>
+          </div>
         }
       />
       <div className="p-6 space-y-4 bg-[#f5f6fa] min-h-full">
@@ -408,6 +553,106 @@ export default function Obras() {
             <label className="label">Fecha fin</label>
             <input type="date" className="input" value={form.fecha_fin} onChange={(e) => setForm((f) => ({ ...f, fecha_fin: e.target.value }))} />
           </div>
+        </form>
+      </Modal>
+
+      <Modal
+        open={openImportModal}
+        onClose={() => setOpenImportModal(false)}
+        title="Importar obras desde Excel (.xlsx)"
+        size="lg"
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setOpenImportModal(false)}
+              className="btn btn-outline"
+            >
+              Cerrar
+            </button>
+            <button
+              type="button"
+              onClick={onImportarExcel}
+              disabled={importando || !archivoExcel}
+              className="btn btn-primary"
+            >
+              {importando ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
+              Subir e importar
+            </button>
+          </>
+        }
+      >
+        <form onSubmit={onImportarExcel} className="space-y-4">
+          <div className="rounded-lg bg-slate-50 border border-slate-200 p-3 text-xs text-slate-600 flex items-start gap-2">
+            <FileSpreadsheet className="w-4 h-4 text-primary shrink-0 mt-0.5" />
+            <div>
+              Usa la plantilla oficial (<strong>Descargar Plantilla</strong>) con sus 9 columnas en orden. Si dejas <code>codigo</code> vacío se autogenerará <code>OBRA-XXX</code>.
+            </div>
+          </div>
+
+          <div>
+            <label className="label">Archivo Excel (.xlsx)</label>
+            <input
+              type="file"
+              accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+              className="input py-2"
+              onChange={(e) => {
+                setArchivoExcel(e.target.files?.[0] || null);
+                setImportError("");
+              }}
+            />
+          </div>
+
+          {importError && (
+            <div className="rounded-lg bg-red-50 border border-red-200 px-3 py-2 text-sm text-red-700 flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{importError}</span>
+            </div>
+          )}
+
+          {importResultado && (
+            <div className="space-y-3">
+              <div className="grid grid-cols-3 gap-3 text-center">
+                <div className="rounded-lg border border-slate-200 p-3 bg-white">
+                  <div className="text-xs text-slate-500">Filas leídas</div>
+                  <div className="text-xl font-bold text-slate-800">{importResultado.total_filas ?? 0}</div>
+                </div>
+                <div className="rounded-lg border border-emerald-200 p-3 bg-emerald-50">
+                  <div className="text-xs text-emerald-700">Importadas</div>
+                  <div className="text-xl font-bold text-emerald-700">
+                    {importResultado.importados ?? importResultado.creados ?? 0}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-amber-200 p-3 bg-amber-50">
+                  <div className="text-xs text-amber-700">Fallidas / Duplicadas</div>
+                  <div className="text-xl font-bold text-amber-700">{importResultado.fallidos ?? 0}</div>
+                </div>
+              </div>
+
+              {Array.isArray(importResultado.errores) && importResultado.errores.length > 0 && (
+                <div className="max-h-56 overflow-y-auto border border-slate-200 rounded-lg">
+                  <table className="table text-xs">
+                    <thead>
+                      <tr>
+                        <th>Fila</th>
+                        <th>Código</th>
+                        <th>Motivo</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {importResultado.errores.map((er, idx) => (
+                        <tr key={`${er.fila}-${idx}`}>
+                          <td className="font-mono">{er.fila}</td>
+                          <td className="font-mono">{er.codigo || "—"}</td>
+                          <td className="text-red-700">{er.motivo}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
         </form>
       </Modal>
     </>

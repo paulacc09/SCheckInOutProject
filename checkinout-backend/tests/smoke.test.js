@@ -25,6 +25,18 @@ const {
   parsearYValidarPlantilla
 } = require('../src/utils/trabajadoresExcel');
 const {
+  OBRAS_PLANTILLA_COLUMNAS,
+  construirPlantillaObrasWorkbook,
+  generarExcelObras,
+  parsearYValidarPlantillaObras
+} = require('../src/utils/obrasExcel');
+const {
+  USUARIOS_PLANTILLA_COLUMNAS,
+  construirPlantillaUsuariosWorkbook,
+  generarExcelUsuarios,
+  parsearYValidarPlantillaUsuarios
+} = require('../src/utils/usuariosExcel');
+const {
   evaluarDocumentoSST,
   filtrarDestinatariosSST,
   verificarVencimientosSST
@@ -1139,5 +1151,231 @@ describe('SCheckInOut Backend Smoke Tests', () => {
     } finally {
       db.getConnection = origGetConn;
     }
+  });
+
+  test('obrasExcel (plantilla, parseo, exportación, lista vacía) y endpoints /api/obras/plantilla, /exportar, /importar', async () => {
+    assert.equal(OBRAS_PLANTILLA_COLUMNAS.length, 9);
+
+    // 1. Plantilla oficial y parseo
+    const wbPlantilla = await construirPlantillaObrasWorkbook();
+    const bufPlantilla = await wbPlantilla.xlsx.writeBuffer();
+    const parsedPlantilla = await parsearYValidarPlantillaObras(bufPlantilla);
+    assert.equal(parsedPlantilla.ok, true);
+    assert.equal(parsedPlantilla.filas.length, 1);
+    assert.equal(parsedPlantilla.filas[0].nombre, 'Torre Norte Residencial');
+    assert.equal(parsedPlantilla.filas[0].fecha_inicio, '2025-03-01');
+
+    // 2. Exportación con datos reales y lista vacía
+    const obrasMock = [
+      {
+        codigo: 'OBRA-001',
+        nombre: 'Torre de la Paz',
+        ciudad: 'Bogotá',
+        direccion: 'Calle 100 # 10-20',
+        fecha_inicio: new Date('2025-04-01T00:00:00.000Z'),
+        fecha_fin: null,
+        estado: 'activa',
+        responsable_sst_email: 'sst@empresa.com',
+        encargado_email: 'enc@empresa.com'
+      }
+    ];
+    const wbExp = await generarExcelObras(obrasMock);
+    const bufExp = await wbExp.xlsx.writeBuffer();
+    const parsedExp = await parsearYValidarPlantillaObras(bufExp);
+    assert.equal(parsedExp.ok, true);
+    assert.equal(parsedExp.filas[0].codigo, 'OBRA-001');
+    assert.equal(parsedExp.filas[0].fecha_inicio, '2025-04-01');
+    assert.equal(parsedExp.filas[0].fecha_fin, '');
+    assert.equal(parsedExp.filas[0].responsable_sst_email, 'sst@empresa.com');
+
+    const wbVacio = await generarExcelObras([]);
+    const bufVacio = await wbVacio.xlsx.writeBuffer();
+    const checkVacio = new ExcelJS.Workbook();
+    await checkVacio.xlsx.load(bufVacio);
+    const sheetVacio = checkVacio.getWorksheet('Obras');
+    assert.ok(sheetVacio);
+    assert.equal(sheetVacio.actualRowCount, 1);
+
+    // 3. Endpoints protegidos para administrador
+    const encToken = jwt.sign(
+      { id: 2, rol: 'encargado', empresa_id: 1, email: 'enc@test.com' },
+      process.env.JWT_SECRET,
+      { expiresIn: '1h' }
+    );
+    const forbRes = await fetch(`${baseUrl}/api/obras/plantilla`, {
+      headers: { Authorization: `Bearer ${encToken}` }
+    });
+    assert.equal(forbRes.status, 403);
+
+    const adminToken = jwt.sign(
+      { id: 1, rol: 'administrador', empresa_id: 1, email: 'admin@test.com' },
+      process.env.JWT_SECRET,
+      { expiresIn: '1h' }
+    );
+    const dlRes = await fetch(`${baseUrl}/api/obras/plantilla`, {
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    assert.equal(dlRes.status, 200);
+    assert.match(dlRes.headers.get('content-disposition') || '', /plantilla_obras\.xlsx/);
+
+    const db = require('../src/config/db');
+    const origQuery = db.query.bind(db);
+    db.query = async () => [obrasMock];
+    try {
+      const expRes = await fetch(`${baseUrl}/api/obras/exportar`, {
+        headers: { Authorization: `Bearer ${adminToken}`, Origin: 'http://localhost:5173' }
+      });
+      assert.equal(expRes.status, 200);
+      assert.match(
+        expRes.headers.get('content-disposition') || '',
+        /^attachment; filename="base-datos-obras-\d{4}-\d{2}-\d{2}\.xlsx"$/
+      );
+      assert.match(expRes.headers.get('access-control-expose-headers') || '', /Content-Disposition/i);
+    } finally {
+      db.query = origQuery;
+    }
+
+    // Importación con estructura inválida debe responder 400
+    const badWb = new ExcelJS.Workbook();
+    const badSheet = badWb.addWorksheet('Obras');
+    badSheet.addRow(['codigo', 'nombre', 'extra_col']);
+    badSheet.addRow(['OBRA-999', 'Prueba', 'x']);
+    const badBuf = await badWb.xlsx.writeBuffer();
+    const fd = new FormData();
+    fd.append(
+      'archivo',
+      new Blob([badBuf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
+      'obras_mal.xlsx'
+    );
+    const impBad = await fetch(`${baseUrl}/api/obras/importar`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: fd
+    });
+    assert.equal(impBad.status, 400);
+    const impBadBody = await impBad.json();
+    assert.equal(impBadBody.ok, false);
+    assert.match(impBadBody.message, /Estructura de plantilla inválida/i);
+  });
+
+  test('usuariosExcel (plantilla, parseo, exportación sin password_hash/tokens, lista vacía) y endpoints /api/usuarios/plantilla, /exportar, /importar', async () => {
+    assert.equal(USUARIOS_PLANTILLA_COLUMNAS.length, 11);
+
+    // 1. Plantilla oficial y parseo
+    const wbPlantilla = await construirPlantillaUsuariosWorkbook();
+    const bufPlantilla = await wbPlantilla.xlsx.writeBuffer();
+    const parsedPlantilla = await parsearYValidarPlantillaUsuarios(bufPlantilla);
+    assert.equal(parsedPlantilla.ok, true);
+    assert.equal(parsedPlantilla.filas.length, 1);
+    assert.equal(parsedPlantilla.filas[0].email, 'ana.gomez@empresa.com');
+
+    // 2. Exportación con datos reales: jamás incluye password_hash ni reset_token
+    const usuariosMock = [
+      {
+        nombre: 'Ana',
+        apellido: 'Gómez',
+        tipo_documento: 'CC',
+        cedula: '1020304090',
+        email: 'ana.gomez@empresa.com',
+        rol: 'inspector_sst',
+        telefono: '3001234567',
+        obra_nombre: 'Torre Norte',
+        estado: 'activo',
+        puede_registrar_asistencia: 1,
+        password_hash: '$2a$10$hashSuperSecreto',
+        reset_token: 'tokenSecretoReset999',
+        password_temporal: 'NoDebeExportarse123'
+      }
+    ];
+    const wbExp = await generarExcelUsuarios(usuariosMock);
+    const bufExp = await wbExp.xlsx.writeBuffer();
+    const parsedExp = await parsearYValidarPlantillaUsuarios(bufExp);
+    assert.equal(parsedExp.ok, true);
+    assert.equal(parsedExp.filas[0].puede_registrar_asistencia, 'SI');
+    assert.equal(parsedExp.filas[0].password_temporal, '');
+
+    const checkWb = new ExcelJS.Workbook();
+    await checkWb.xlsx.load(bufExp);
+    const checkSheet = checkWb.getWorksheet('Usuarios');
+    assert.ok(checkSheet);
+    let textoCompleto = '';
+    checkSheet.eachRow((row) => {
+      row.eachCell((cell) => {
+        textoCompleto += ` ${cell.value}`;
+      });
+    });
+    assert.equal(textoCompleto.includes('hashSuperSecreto'), false);
+    assert.equal(textoCompleto.includes('tokenSecretoReset999'), false);
+    assert.equal(textoCompleto.includes('NoDebeExportarse123'), false);
+
+    // Lista vacía -> .xlsx válido con encabezados
+    const wbVacio = await generarExcelUsuarios([]);
+    const bufVacio = await wbVacio.xlsx.writeBuffer();
+    const checkVacio = new ExcelJS.Workbook();
+    await checkVacio.xlsx.load(bufVacio);
+    const sheetVacio = checkVacio.getWorksheet('Usuarios');
+    assert.ok(sheetVacio);
+    assert.equal(sheetVacio.actualRowCount, 1);
+
+    // 3. Endpoints protegidos para administrador
+    const sstToken = jwt.sign(
+      { id: 3, rol: 'inspector_sst', empresa_id: 1, email: 'sst@test.com' },
+      process.env.JWT_SECRET,
+      { expiresIn: '1h' }
+    );
+    const forbRes = await fetch(`${baseUrl}/api/usuarios/exportar`, {
+      headers: { Authorization: `Bearer ${sstToken}` }
+    });
+    assert.equal(forbRes.status, 403);
+
+    const adminToken = jwt.sign(
+      { id: 1, rol: 'administrador', empresa_id: 1, email: 'admin@test.com' },
+      process.env.JWT_SECRET,
+      { expiresIn: '1h' }
+    );
+    const dlRes = await fetch(`${baseUrl}/api/usuarios/plantilla`, {
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    assert.equal(dlRes.status, 200);
+    assert.match(dlRes.headers.get('content-disposition') || '', /plantilla_usuarios\.xlsx/);
+
+    const db = require('../src/config/db');
+    const origQuery = db.query.bind(db);
+    db.query = async () => [usuariosMock];
+    try {
+      const expRes = await fetch(`${baseUrl}/api/usuarios/exportar`, {
+        headers: { Authorization: `Bearer ${adminToken}`, Origin: 'http://localhost:5173' }
+      });
+      assert.equal(expRes.status, 200);
+      assert.match(
+        expRes.headers.get('content-disposition') || '',
+        /^attachment; filename="base-datos-usuarios-\d{4}-\d{2}-\d{2}\.xlsx"$/
+      );
+      assert.match(expRes.headers.get('access-control-expose-headers') || '', /Content-Disposition/i);
+    } finally {
+      db.query = origQuery;
+    }
+
+    // Importación con estructura inválida debe responder 400
+    const badWb = new ExcelJS.Workbook();
+    const badSheet = badWb.addWorksheet('Usuarios');
+    badSheet.addRow(['nombre', 'email']);
+    badSheet.addRow(['Ana', 'ana@test.com']);
+    const badBuf = await badWb.xlsx.writeBuffer();
+    const fd = new FormData();
+    fd.append(
+      'archivo',
+      new Blob([badBuf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
+      'usuarios_mal.xlsx'
+    );
+    const impBad = await fetch(`${baseUrl}/api/usuarios/importar`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: fd
+    });
+    assert.equal(impBad.status, 400);
+    const impBadBody = await impBad.json();
+    assert.equal(impBadBody.ok, false);
+    assert.match(impBadBody.message, /Estructura de plantilla inválida/i);
   });
 });

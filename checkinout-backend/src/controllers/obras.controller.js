@@ -1,14 +1,45 @@
 const db = require('../config/db');
 const { success, error } = require('../utils/response');
-const { normalizarTitleCase, normalizarCodigo } = require('../utils/texto');
+const { normalizarTitleCase, normalizarCodigo, normalizarEmail } = require('../utils/texto');
+const {
+  construirPlantillaObrasWorkbook,
+  generarExcelObras,
+  parsearYValidarPlantillaObras
+} = require('../utils/obrasExcel');
 
 const sanitizeOptional = (value) => (value ? value : null);
 const codigoRegex = /^[A-Z0-9-]{3,20}$/;
 const nombreRegex = /^[A-Za-zÁÉÍÓÚáéíóúÑñÜü0-9\s-]{3,100}$/;
 const ciudadRegex = /^[A-Za-zÁÉÍÓÚáéíóúÑñÜü\s]{2,60}$/;
 const fechaRegex = /^\d{4}-\d{2}-\d{2}$/;
+const ESTADOS_OBRA_VALIDOS = ['activa', 'finalizada', 'suspendida'];
 
-const validarDatosObra = ({ codigo, nombre, ciudad, direccion, fecha_inicio, fecha_fin }, res) => {
+const esFechaValidaIso = (valor) => {
+  if (!fechaRegex.test(valor)) return false;
+  const [y, m, d] = valor.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return (
+    !Number.isNaN(dt.getTime()) &&
+    dt.getUTCFullYear() === y &&
+    dt.getUTCMonth() === m - 1 &&
+    dt.getUTCDate() === d
+  );
+};
+
+const fechaActualColombiaIso = () => {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Bogota',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).format(new Date());
+  } catch {
+    return new Date().toISOString().slice(0, 10);
+  }
+};
+
+const validarCamposObra = ({ codigo, nombre, ciudad, direccion, fecha_inicio, fecha_fin, estado }) => {
   const codigoLimpio = String(codigo || '').trim();
   const nombreLimpio = String(nombre || '').trim();
   const ciudadLimpia = ciudad ? String(ciudad).trim() : '';
@@ -17,40 +48,40 @@ const validarDatosObra = ({ codigo, nombre, ciudad, direccion, fecha_inicio, fec
   const fechaFinLimpia = fecha_fin ? String(fecha_fin).trim() : '';
 
   if (!codigoLimpio || !nombreLimpio) {
-    error(res, 'codigo y nombre son requeridos', 400);
-    return false;
+    return 'codigo y nombre son requeridos';
   }
   if (!codigoRegex.test(codigoLimpio)) {
-    error(res, 'El código debe tener entre 3 y 20 caracteres, en mayúsculas, sin espacios y solo con números o guiones.', 400);
-    return false;
+    return 'El código debe tener entre 3 y 20 caracteres, en mayúsculas, sin espacios y solo con números o guiones.';
   }
   if (!nombreRegex.test(nombreLimpio)) {
-    error(res, 'El nombre debe tener entre 3 y 100 caracteres y solo contener letras, números, espacios y guiones.', 400);
-    return false;
+    return 'El nombre debe tener entre 3 y 100 caracteres y solo contener letras, números, espacios y guiones.';
   }
   if (ciudadLimpia && !ciudadRegex.test(ciudadLimpia)) {
-    error(res, 'La ciudad debe tener entre 2 y 60 caracteres y solo contener letras y espacios.', 400);
-    return false;
+    return 'La ciudad debe tener entre 2 y 60 caracteres y solo contener letras y espacios.';
   }
   if (direccionLimpia && (direccionLimpia.length < 5 || direccionLimpia.length > 150)) {
-    error(res, 'La dirección debe tener entre 5 y 150 caracteres.', 400);
-    return false;
+    return 'La dirección debe tener entre 5 y 150 caracteres.';
   }
-  if (fechaInicioLimpia && !fechaRegex.test(fechaInicioLimpia)) {
-    error(res, 'La fecha de inicio debe tener formato válido YYYY-MM-DD.', 400);
-    return false;
+  if (fechaInicioLimpia && !esFechaValidaIso(fechaInicioLimpia)) {
+    return 'La fecha de inicio debe tener formato válido YYYY-MM-DD.';
   }
-  if (fechaFinLimpia && !fechaRegex.test(fechaFinLimpia)) {
-    error(res, 'La fecha de fin debe tener formato válido YYYY-MM-DD.', 400);
-    return false;
+  if (fechaFinLimpia && !esFechaValidaIso(fechaFinLimpia)) {
+    return 'La fecha de fin debe tener formato válido YYYY-MM-DD.';
   }
-  if (fechaInicioLimpia && fechaFinLimpia) {
-    const fechaInicioObj = new Date(fechaInicioLimpia);
-    const fechaFinObj = new Date(fechaFinLimpia);
-    if (fechaFinObj < fechaInicioObj) {
-      error(res, 'La fecha de fin debe ser igual o posterior a la fecha de inicio.', 400);
-      return false;
-    }
+  if (fechaInicioLimpia && fechaFinLimpia && fechaFinLimpia < fechaInicioLimpia) {
+    return 'La fecha de fin debe ser igual o posterior a la fecha de inicio.';
+  }
+  if (estado !== undefined && estado !== '' && !ESTADOS_OBRA_VALIDOS.includes(estado)) {
+    return 'El estado debe ser activa, finalizada o suspendida.';
+  }
+  return null;
+};
+
+const validarDatosObra = (datos, res) => {
+  const errMsg = validarCamposObra(datos);
+  if (errMsg) {
+    error(res, errMsg, 400);
+    return false;
   }
   return true;
 };
@@ -317,4 +348,248 @@ const pendientes = async (req, res) => {
   }
 };
 
-module.exports = { listar, obtener, crear, actualizar, cambiarEstado, stats, pendientes };
+const descargarPlantilla = async (req, res) => {
+  if (req.usuario?.rol !== 'administrador') {
+    return error(res, 'Solo el administrador puede descargar la plantilla de obras.', 403);
+  }
+  try {
+    const workbook = await construirPlantillaObrasWorkbook();
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    );
+    res.setHeader(
+      'Content-Disposition',
+      'attachment; filename="plantilla_obras.xlsx"'
+    );
+    await workbook.xlsx.write(res);
+    return res.end();
+  } catch (err) {
+    return error(res, err.message, 500);
+  }
+};
+
+const exportarExcel = async (req, res) => {
+  if (req.usuario?.rol !== 'administrador') {
+    return error(res, 'Solo el administrador puede exportar la base de datos de obras.', 403);
+  }
+  try {
+    const empresaId = req.usuario.empresa_id;
+    const [rows] = await db.query(
+      `SELECT o.codigo,
+              o.nombre,
+              o.ciudad,
+              o.direccion,
+              o.fecha_inicio,
+              o.fecha_fin,
+              o.estado,
+              u.email AS responsable_sst_email,
+              ue.email AS encargado_email
+       FROM obras o
+       LEFT JOIN usuarios u ON u.id = o.responsable_sst_id
+       LEFT JOIN usuarios ue ON ue.id = o.encargado_id
+       WHERE o.empresa_id = ?
+       ORDER BY o.created_at DESC, o.id DESC`,
+      [empresaId]
+    );
+
+    const workbook = await generarExcelObras(rows);
+    const fechaArchivo = fechaActualColombiaIso();
+
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    );
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="base-datos-obras-${fechaArchivo}.xlsx"`
+    );
+    await workbook.xlsx.write(res);
+    return res.end();
+  } catch (err) {
+    return error(res, err.message, 500);
+  }
+};
+
+const importarExcel = async (req, res) => {
+  if (req.usuario?.rol !== 'administrador') {
+    return error(res, 'Solo el administrador puede importar obras desde Excel.', 403);
+  }
+  if (!req.file || !req.file.buffer) {
+    return error(res, 'Debes adjuntar un archivo Excel (.xlsx).', 400);
+  }
+
+  const parsed = await parsearYValidarPlantillaObras(req.file.buffer);
+  if (!parsed.ok) {
+    return error(res, parsed.message, 400);
+  }
+
+  const empresaId = req.usuario.empresa_id;
+  const errores = [];
+  let importados = 0;
+
+  let conn;
+  try {
+    conn = await db.getConnection();
+
+    const [codigosRows] = await conn.query(
+      'SELECT codigo FROM obras WHERE empresa_id = ?',
+      [empresaId]
+    );
+    const codigosExistentes = new Set(
+      codigosRows.map((r) => normalizarCodigo(r.codigo || '')).filter(Boolean)
+    );
+
+    let maxObraNum = 0;
+    for (const c of codigosExistentes) {
+      const m = c.match(/^OBRA-(\d+)$/);
+      if (m) {
+        const n = parseInt(m[1], 10);
+        if (n > maxObraNum) maxObraNum = n;
+      }
+    }
+    let nextObraNum = Math.max(maxObraNum + 1, codigosExistentes.size + 1);
+    const siguienteCodigoDisponible = () => {
+      let candidate = `OBRA-${String(nextObraNum).padStart(3, '0')}`;
+      while (codigosExistentes.has(candidate)) {
+        nextObraNum++;
+        candidate = `OBRA-${String(nextObraNum).padStart(3, '0')}`;
+      }
+      nextObraNum++;
+      return candidate;
+    };
+
+    const [usuariosRows] = await conn.query(
+      `SELECT id, LOWER(TRIM(email)) AS email, rol
+       FROM usuarios
+       WHERE empresa_id = ?
+         AND estado = 'activo'
+         AND rol IN ('inspector_sst', 'encargado')`,
+      [empresaId]
+    );
+    const usuariosPorEmail = new Map(
+      usuariosRows.map((u) => [u.email, { id: u.id, rol: u.rol }])
+    );
+
+    for (const fila of parsed.filas) {
+      const nFila = fila._fila;
+      const codigoIngresado = normalizarCodigo(fila.codigo || '');
+      const nombreNorm = normalizarTitleCase(fila.nombre || '');
+      const ciudadNorm = fila.ciudad ? normalizarTitleCase(fila.ciudad) : '';
+      const direccionNorm = fila.direccion ? normalizarTitleCase(fila.direccion) : '';
+      const fechaInicioNorm = fila.fecha_inicio ? String(fila.fecha_inicio).trim() : '';
+      const fechaFinNorm = fila.fecha_fin ? String(fila.fecha_fin).trim() : '';
+      const estadoNorm = fila.estado ? String(fila.estado).trim().toLowerCase() : 'activa';
+      const sstEmail = fila.responsable_sst_email ? normalizarEmail(fila.responsable_sst_email) : '';
+      const encEmail = fila.encargado_email ? normalizarEmail(fila.encargado_email) : '';
+
+      if (codigoIngresado && codigosExistentes.has(codigoIngresado)) {
+        errores.push({
+          fila: nFila,
+          codigo: codigoIngresado,
+          motivo: `El código "${codigoIngresado}" ya está registrado o duplicado.`
+        });
+        continue;
+      }
+
+      const codigoFinal = codigoIngresado || siguienteCodigoDisponible();
+
+      const errMsg = validarCamposObra({
+        codigo: codigoFinal,
+        nombre: nombreNorm,
+        ciudad: ciudadNorm,
+        direccion: direccionNorm,
+        fecha_inicio: fechaInicioNorm,
+        fecha_fin: fechaFinNorm,
+        estado: estadoNorm
+      });
+      if (errMsg) {
+        errores.push({ fila: nFila, codigo: codigoIngresado || '—', motivo: errMsg });
+        continue;
+      }
+
+      let responsableSstId = null;
+      if (sstEmail) {
+        const uSst = usuariosPorEmail.get(sstEmail);
+        if (!uSst || uSst.rol !== 'inspector_sst') {
+          errores.push({
+            fila: nFila,
+            codigo: codigoFinal,
+            motivo: `El correo "${sstEmail}" no corresponde a un inspector_sst activo de la empresa.`
+          });
+          continue;
+        }
+        responsableSstId = uSst.id;
+      }
+
+      let encargadoId = null;
+      if (encEmail) {
+        const uEnc = usuariosPorEmail.get(encEmail);
+        if (!uEnc || uEnc.rol !== 'encargado') {
+          errores.push({
+            fila: nFila,
+            codigo: codigoFinal,
+            motivo: `El correo "${encEmail}" no corresponde a un encargado activo de la empresa.`
+          });
+          continue;
+        }
+        encargadoId = uEnc.id;
+      }
+
+      try {
+        await conn.query(
+          `INSERT INTO obras (empresa_id, codigo, nombre, ciudad, direccion, fecha_inicio, fecha_fin, estado, responsable_sst_id, encargado_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            empresaId,
+            codigoFinal,
+            nombreNorm,
+            sanitizeOptional(ciudadNorm),
+            sanitizeOptional(direccionNorm),
+            sanitizeOptional(fechaInicioNorm),
+            sanitizeOptional(fechaFinNorm),
+            estadoNorm,
+            responsableSstId,
+            encargadoId
+          ]
+        );
+        codigosExistentes.add(codigoFinal);
+        importados++;
+      } catch (rowErr) {
+        errores.push({
+          fila: nFila,
+          codigo: codigoFinal,
+          motivo:
+            rowErr.code === 'ER_DUP_ENTRY'
+              ? 'Código de obra duplicado en base de datos.'
+              : rowErr.message
+        });
+      }
+    }
+
+    return success(res, {
+      total_filas: parsed.filas.length,
+      importados,
+      creados: importados,
+      fallidos: errores.length,
+      errores
+    });
+  } catch (err) {
+    return error(res, err.message, 500);
+  } finally {
+    if (conn) conn.release();
+  }
+};
+
+module.exports = {
+  listar,
+  obtener,
+  crear,
+  actualizar,
+  cambiarEstado,
+  stats,
+  pendientes,
+  descargarPlantilla,
+  exportarExcel,
+  importarExcel
+};
