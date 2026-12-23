@@ -1,5 +1,6 @@
 const db = require('../config/db');
 const { success, error } = require('../utils/response');
+const { registrarAuditoria } = require('../utils/audit');
 const { normalizarTitleCase, normalizarCodigo, normalizarEmail } = require('../utils/texto');
 const {
   construirPlantillaObrasWorkbook,
@@ -581,12 +582,112 @@ const importarExcel = async (req, res) => {
   }
 };
 
+const eliminar = async (req, res) => {
+  if (req.usuario?.rol !== 'administrador') {
+    return error(res, 'Solo el administrador puede eliminar obras.', 403);
+  }
+
+  const empresaId = req.usuario.empresa_id;
+  const obraId = req.params.id;
+  let conn;
+
+  try {
+    conn = await db.getConnection();
+    await conn.beginTransaction();
+
+    const [obraRows] = await conn.query(
+      `SELECT id, codigo, nombre
+       FROM obras
+       WHERE id = ? AND empresa_id = ?
+       FOR UPDATE`,
+      [obraId, empresaId]
+    );
+    if (!obraRows.length) {
+      await conn.rollback();
+      return error(res, 'Obra no encontrada', 404);
+    }
+
+    const obra = obraRows[0];
+
+    // 1. Desvincular cuentas de usuario y dispositivos sin eliminarlos
+    await conn.query(
+      `UPDATE usuarios SET obra_id = NULL WHERE obra_id = ? AND empresa_id = ?`,
+      [obraId, empresaId]
+    );
+    await conn.query(
+      `UPDATE dispositivos SET obra_id = NULL WHERE obra_id = ? AND empresa_id = ?`,
+      [obraId, empresaId]
+    );
+
+    // 2. Limpiar registros hijos ligados a la obra en orden seguro de llaves foráneas
+    //    (trabajadores y usuarios NUNCA se eliminan)
+    await conn.query(
+      `DELETE FROM registros_asistencia
+       WHERE obra_id = ?
+          OR jornada_id IN (SELECT id FROM jornadas_asistencia WHERE obra_id = ?)`,
+      [obraId, obraId]
+    );
+    await conn.query(
+      `DELETE FROM jornadas_asistencia WHERE obra_id = ?`,
+      [obraId]
+    );
+    await conn.query(
+      `DELETE FROM asignaciones WHERE obra_id = ?`,
+      [obraId]
+    );
+    await conn.query(
+      `DELETE FROM novedades WHERE obra_id = ? AND empresa_id = ?`,
+      [obraId, empresaId]
+    );
+    await conn.query(
+      `DELETE FROM traspasos WHERE empresa_id = ? AND (obra_origen_id = ? OR obra_destino_id = ?)`,
+      [empresaId, obraId, obraId]
+    );
+
+    // 3. Eliminar la obra
+    const [delRes] = await conn.query(
+      `DELETE FROM obras WHERE id = ? AND empresa_id = ?`,
+      [obraId, empresaId]
+    );
+    if (!delRes.affectedRows) {
+      await conn.rollback();
+      return error(res, 'Obra no encontrada', 404);
+    }
+
+    await conn.commit();
+
+    if (process.env.SKIP_DB_INIT_CHECK !== 'true') {
+      registrarAuditoria({
+        usuario_id: req.usuario.id,
+        entidad: 'obras',
+        accion: 'ELIMINAR',
+        descripcion: `Obra eliminada: ${obra.codigo} - ${obra.nombre}`,
+        ip: req.ip
+      }).catch(() => {});
+    }
+
+    return success(res, {
+      id: obra.id,
+      codigo: obra.codigo,
+      mensaje: `Obra "${obra.codigo} — ${obra.nombre}" eliminada correctamente`
+    });
+  } catch (err) {
+    if (conn) {
+      await conn.rollback().catch(() => {});
+    }
+    return error(res, err.message, 500);
+  } finally {
+    if (conn) conn.release();
+  }
+};
+
 module.exports = {
   listar,
   obtener,
   crear,
   actualizar,
   cambiarEstado,
+  eliminar,
   stats,
   pendientes,
   descargarPlantilla,

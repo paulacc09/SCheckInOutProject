@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertCircle, Download, FileSpreadsheet, Loader2, Pencil, Plus, Search, Upload } from "lucide-react";
+import { AlertCircle, AlertTriangle, Download, FileSpreadsheet, Loader2, Pencil, Plus, Search, Trash2, Upload } from "lucide-react";
 import api from "../../api/axios";
 import TopBar from "../../components/TopBar";
 import Modal from "../../components/Modal";
@@ -12,6 +12,7 @@ import {
   descargarPlantilla,
   exportarExcel,
   importarExcel,
+  eliminarObra,
   extraerMensajeErrorBlob,
   extraerNombreArchivo,
   fechaHoyIso,
@@ -49,6 +50,8 @@ export default function Obras() {
   const [importando, setImportando] = useState(false);
   const [importError, setImportError] = useState("");
   const [importResultado, setImportResultado] = useState(null);
+  const [obraAEliminar, setObraAEliminar] = useState(null);
+  const [eliminando, setEliminando] = useState(false);
   const [form, setForm] = useState({
     codigo: "",
     nombre: "",
@@ -298,6 +301,44 @@ export default function Obras() {
     setOpenImportModal(true);
   };
 
+  const confirmarEliminarObra = async () => {
+    if (!obraAEliminar) return;
+    setEliminando(true);
+    setFlash(null);
+    try {
+      const { data } = await eliminarObra(obraAEliminar.id);
+      if (data?.ok === false) {
+        setFlash({
+          type: "error",
+          message: data.message || data.mensaje || "No se pudo eliminar la obra",
+        });
+        return;
+      }
+      const etiqueta = `${obraAEliminar.codigo} — ${obraAEliminar.nombre}`;
+      const eraUltimoEnPagina = pageRows.length === 1 && safePage > 1;
+      setObraAEliminar(null);
+      if (eraUltimoEnPagina) {
+        setPage(safePage - 1);
+      }
+      await Promise.all([cargar(), cargarStats()]);
+      setFlash({
+        type: "ok",
+        message: data?.data?.mensaje || `Obra "${etiqueta}" eliminada correctamente`,
+      });
+    } catch (err) {
+      setFlash({
+        type: "error",
+        message:
+          err.response?.data?.message ||
+          err.response?.data?.mensaje ||
+          err.message ||
+          "No se pudo eliminar la obra",
+      });
+    } finally {
+      setEliminando(false);
+    }
+  };
+
   const onImportarExcel = async (ev) => {
     ev.preventDefault();
     if (!archivoExcel) {
@@ -447,9 +488,20 @@ export default function Obras() {
                     </td>
                     <td>{o.personal ?? 0}</td>
                     <td>
-                      <button type="button" className="p-1.5 rounded-lg hover:bg-slate-100" onClick={() => openEdit(o)} title="Editar">
-                        <Pencil className="w-4 h-4 text-slate-600" />
-                      </button>
+                      <div className="flex items-center gap-1">
+                        <button type="button" className="p-1.5 rounded-lg hover:bg-slate-100" onClick={() => openEdit(o)} title="Editar" aria-label="Editar obra">
+                          <Pencil className="w-4 h-4 text-slate-600" />
+                        </button>
+                        <button
+                          type="button"
+                          className="p-1.5 rounded-lg hover:bg-red-50 text-red-600"
+                          onClick={() => setObraAEliminar(o)}
+                          title="Eliminar obra"
+                          aria-label={`Eliminar obra ${o.codigo} ${o.nombre}`}
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -654,6 +706,62 @@ export default function Obras() {
             </div>
           )}
         </form>
+      </Modal>
+
+      <Modal
+        open={Boolean(obraAEliminar)}
+        onClose={() => {
+          if (!eliminando) setObraAEliminar(null);
+        }}
+        title="Eliminar obra"
+        size="sm"
+        footer={
+          <>
+            <button
+              type="button"
+              className="btn btn-outline"
+              disabled={eliminando}
+              onClick={() => setObraAEliminar(null)}
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              className="btn text-white bg-red-600 hover:bg-red-700"
+              disabled={eliminando}
+              onClick={confirmarEliminarObra}
+            >
+              {eliminando && <Loader2 className="w-4 h-4 animate-spin" />}
+              {eliminando ? "Eliminando..." : "Eliminar obra"}
+            </button>
+          </>
+        }
+      >
+        {obraAEliminar && (
+          <div className="space-y-3 text-sm text-slate-700">
+            <div className="rounded-lg border border-red-200 bg-red-50 p-3 flex items-start gap-2.5 text-red-800">
+              <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5 text-red-600" />
+              <div>
+                <p className="font-semibold">
+                  {obraAEliminar.codigo} — {obraAEliminar.nombre}
+                </p>
+                <p className="text-xs mt-1">
+                  Esta acción no se puede deshacer. Se eliminará la obra junto con sus registros asociados (asignaciones, jornadas, asistencias, novedades y traspasos vinculados).
+                </p>
+              </div>
+            </div>
+
+            {Number(obraAEliminar.personal) > 0 && (
+              <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                Esta obra tiene <strong>{obraAEliminar.personal}</strong> trabajador(es) asignado(s). Sus perfiles no serán eliminados; quedarán sin esta obra asignada.
+              </div>
+            )}
+
+            <p className="text-xs text-slate-600">
+              Los trabajadores, usuarios y dispositivos <strong>no se eliminarán</strong> del sistema; únicamente quedarán desvinculados de esta obra.
+            </p>
+          </div>
+        )}
       </Modal>
     </>
   );

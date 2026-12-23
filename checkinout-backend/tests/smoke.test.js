@@ -1378,4 +1378,131 @@ describe('SCheckInOut Backend Smoke Tests', () => {
     assert.equal(impBadBody.ok, false);
     assert.match(impBadBody.message, /Estructura de plantilla inválida/i);
   });
+
+  test('DELETE /api/obras/:id restringe a administrador, valida 404, desvincula usuarios/dispositivos en transacción y hace rollback ante error', async () => {
+    const sstToken = jwt.sign(
+      { id: 3, rol: 'inspector_sst', empresa_id: 1, email: 'sst@test.com' },
+      process.env.JWT_SECRET,
+      { expiresIn: '1h' }
+    );
+    const forbRes = await fetch(`${baseUrl}/api/obras/10`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${sstToken}` }
+    });
+    assert.equal(forbRes.status, 403);
+
+    const adminToken = jwt.sign(
+      { id: 1, rol: 'administrador', empresa_id: 5, email: 'admin@test.com' },
+      process.env.JWT_SECRET,
+      { expiresIn: '1h' }
+    );
+
+    const db = require('../src/config/db');
+    const origGetConn = db.getConnection.bind(db);
+
+    // 1. Caso 404: obra no existe o pertenece a otra empresa
+    let rolledBack404 = false;
+    let released404 = false;
+    db.getConnection = async () => ({
+      async beginTransaction() {},
+      async commit() {},
+      async rollback() { rolledBack404 = true; },
+      release() { released404 = true; },
+      async query() { return [[]]; }
+    });
+    try {
+      const notFoundRes = await fetch(`${baseUrl}/api/obras/999`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${adminToken}` }
+      });
+      assert.equal(notFoundRes.status, 404);
+      const body404 = await notFoundRes.json();
+      assert.equal(body404.ok, false);
+      assert.equal(rolledBack404, true);
+      assert.equal(released404, true);
+    } finally {
+      db.getConnection = origGetConn;
+    }
+
+    // 2. Caso exitoso: transacción desvincula usuarios y dispositivos, limpia tablas hijas y borra obra (sin borrar usuarios ni trabajadores)
+    const sqlLog = [];
+    let committed = false;
+    let releasedOk = false;
+    db.getConnection = async () => ({
+      async beginTransaction() { sqlLog.push('BEGIN'); },
+      async commit() { committed = true; sqlLog.push('COMMIT'); },
+      async rollback() { sqlLog.push('ROLLBACK'); },
+      release() { releasedOk = true; },
+      async query(sql, params) {
+        const s = String(sql).replace(/\s+/g, ' ').trim();
+        sqlLog.push({ sql: s, params });
+        if (s.startsWith('SELECT id, codigo, nombre FROM obras')) {
+          return [[{ id: 10, codigo: 'OBRA-010', nombre: 'Torre Central' }]];
+        }
+        return [{ affectedRows: 1 }];
+      }
+    });
+    try {
+      const okRes = await fetch(`${baseUrl}/api/obras/10`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${adminToken}` }
+      });
+      assert.equal(okRes.status, 200);
+      const okBody = await okRes.json();
+      assert.equal(okBody.ok, true);
+      assert.equal(okBody.data.codigo, 'OBRA-010');
+      assert.equal(committed, true);
+      assert.equal(releasedOk, true);
+
+      const statements = sqlLog.filter((x) => typeof x === 'object').map((x) => x.sql);
+      const idxUsuarios = statements.findIndex((s) => s.includes('UPDATE usuarios SET obra_id = NULL'));
+      const idxDispositivos = statements.findIndex((s) => s.includes('UPDATE dispositivos SET obra_id = NULL'));
+      const idxRegistros = statements.findIndex((s) => s.includes('DELETE FROM registros_asistencia'));
+      const idxJornadas = statements.findIndex((s) => s.includes('DELETE FROM jornadas_asistencia'));
+      const idxDeleteObra = statements.findIndex((s) => s.includes('DELETE FROM obras WHERE'));
+
+      assert.ok(idxUsuarios >= 0);
+      assert.ok(idxDispositivos >= 0);
+      assert.ok(idxRegistros >= 0 && idxJornadas > idxRegistros);
+      assert.ok(idxDeleteObra > idxUsuarios && idxDeleteObra > idxDispositivos && idxDeleteObra > idxJornadas);
+      assert.equal(statements.some((s) => /DELETE FROM usuarios/i.test(s)), false);
+      assert.equal(statements.some((s) => /DELETE FROM trabajadores/i.test(s)), false);
+    } finally {
+      db.getConnection = origGetConn;
+    }
+
+    // 3. Caso error SQL: debe hacer rollback y liberar conexión
+    let rolledBackErr = false;
+    let releasedErr = false;
+    db.getConnection = async () => ({
+      async beginTransaction() {},
+      async commit() {},
+      async rollback() { rolledBackErr = true; },
+      release() { releasedErr = true; },
+      async query(sql) {
+        const s = String(sql);
+        if (s.includes('SELECT id, codigo, nombre')) {
+          return [[{ id: 10, codigo: 'OBRA-010', nombre: 'Torre Central' }]];
+        }
+        if (s.includes('DELETE FROM obras')) {
+          throw new Error('Fallo simulado de BD');
+        }
+        return [{ affectedRows: 1 }];
+      }
+    });
+    try {
+      const errRes = await fetch(`${baseUrl}/api/obras/10`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${adminToken}` }
+      });
+      assert.equal(errRes.status, 500);
+      const errBody = await errRes.json();
+      assert.equal(errBody.ok, false);
+      assert.match(errBody.message, /Fallo simulado de BD/);
+      assert.equal(rolledBackErr, true);
+      assert.equal(releasedErr, true);
+    } finally {
+      db.getConnection = origGetConn;
+    }
+  });
 });

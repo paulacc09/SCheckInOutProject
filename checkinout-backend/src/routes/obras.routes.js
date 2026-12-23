@@ -6,6 +6,7 @@ const {
   crear,
   actualizar,
   cambiarEstado,
+  eliminar,
   stats,
   pendientes,
   descargarPlantilla,
@@ -49,5 +50,6 @@ router.get('/:id', obtener);
 router.post('/', crear);
 router.put('/:id', actualizar);
 router.patch('/:id/estado', cambiarEstado);
+router.delete('/:id', eliminar);
 
 module.exports = router;
