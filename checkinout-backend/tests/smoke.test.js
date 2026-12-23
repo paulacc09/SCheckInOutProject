@@ -18,6 +18,11 @@ const {
   generarExcelTrabajadores,
   parsearYValidarPlantilla
 } = require('../src/utils/trabajadoresExcel');
+const {
+  evaluarDocumentoSST,
+  filtrarDestinatariosSST,
+  verificarVencimientosSST
+} = require('../src/services/vencimientosSst.service');
 
 let server;
 let baseUrl;
@@ -197,6 +202,10 @@ describe('SCheckInOut Backend Smoke Tests', () => {
     assert.ok(executed.some((s) => s.includes('ADD COLUMN contacto_emergencia_celular')));
     assert.ok(executed.some((s) => s.includes('ADD COLUMN fecha_examen_ingreso')));
     assert.ok(executed.some((s) => s.includes('ADD COLUMN fecha_curso_alturas')));
+    assert.ok(executed.some((s) => s.includes('ADD COLUMN vigencia_examen_ingreso_meses')));
+    assert.ok(executed.some((s) => s.includes('ADD COLUMN vigencia_curso_alturas_meses')));
+    assert.ok(executed.some((s) => s.includes('ADD COLUMN dias_aviso_vencimiento_sst')));
+    assert.ok(executed.some((s) => s.includes('CREATE TABLE IF NOT EXISTS alertas_vencimiento_sst')));
 
     const executedPresent = [];
     const mockPresent = {
@@ -756,5 +765,239 @@ describe('SCheckInOut Backend Smoke Tests', () => {
     } finally {
       db.getConnection = origGetConn;
     }
+  });
+
+  test('evaluarDocumentoSST clasifica vigente, proximo y vencido al variar meses de vigencia y días de anticipación', () => {
+    const hoyIso = '2026-06-01';
+
+    // 12 meses desde 2025-07-15 -> vence 2026-07-15 (44 días)
+    const vigente = evaluarDocumentoSST({
+      fechaRealizacion: '2025-07-15',
+      vigenciaMeses: 12,
+      diasAviso: 30,
+      hoyIso
+    });
+    assert.equal(vigente.fechaVencimiento, '2026-07-15');
+    assert.equal(vigente.diasRestantes, 44);
+    assert.equal(vigente.estado, 'vigente');
+
+    // Al aumentar días de aviso a 60, el mismo documento pasa a 'proximo'
+    const proximoPorAviso = evaluarDocumentoSST({
+      fechaRealizacion: '2025-07-15',
+      vigenciaMeses: 12,
+      diasAviso: 60,
+      hoyIso
+    });
+    assert.equal(proximoPorAviso.estado, 'proximo');
+
+    // Exactamente hoy -> proximo (0 días)
+    const venceHoy = evaluarDocumentoSST({
+      fechaRealizacion: '2025-06-01',
+      vigenciaMeses: 12,
+      diasAviso: 30,
+      hoyIso
+    });
+    assert.equal(venceHoy.fechaVencimiento, '2026-06-01');
+    assert.equal(venceHoy.diasRestantes, 0);
+    assert.equal(venceHoy.estado, 'proximo');
+
+    // Al reducir vigencia a 6 meses -> venció 2025-12-01 -> 'vencido'
+    const vencidoPorVigencia = evaluarDocumentoSST({
+      fechaRealizacion: '2025-06-01',
+      vigenciaMeses: 6,
+      diasAviso: 30,
+      hoyIso
+    });
+    assert.equal(vencidoPorVigencia.fechaVencimiento, '2025-12-01');
+    assert.equal(vencidoPorVigencia.estado, 'vencido');
+    assert.ok(vencidoPorVigencia.diasRestantes < 0);
+
+    // Fin de mes en año bisiesto: 2024-02-29 + 12 meses -> 2025-02-28
+    const bisiesto = evaluarDocumentoSST({
+      fechaRealizacion: '2024-02-29',
+      vigenciaMeses: 12,
+      diasAviso: 30,
+      hoyIso: '2025-02-10'
+    });
+    assert.equal(bisiesto.fechaVencimiento, '2025-02-28');
+    assert.equal(bisiesto.estado, 'proximo');
+  });
+
+  test('GET/PATCH /api/empresas/vigencias-sst restringe a administrador, valida rangos y guarda correctamente', async () => {
+    const sstToken = jwt.sign(
+      { id: 3, rol: 'inspector_sst', empresa_id: 1, email: 'sst@test.com' },
+      process.env.JWT_SECRET,
+      { expiresIn: '1h' }
+    );
+    const forbiddenGet = await fetch(`${baseUrl}/api/empresas/vigencias-sst`, {
+      headers: { Authorization: `Bearer ${sstToken}` }
+    });
+    assert.equal(forbiddenGet.status, 403);
+
+    const adminToken = jwt.sign(
+      { id: 1, rol: 'administrador', empresa_id: 1, email: 'admin@test.com' },
+      process.env.JWT_SECRET,
+      { expiresIn: '1h' }
+    );
+
+    const invalidPayloads = [
+      { vigencia_examen_ingreso_meses: 0, vigencia_curso_alturas_meses: 12, dias_aviso_vencimiento_sst: 30 },
+      { vigencia_examen_ingreso_meses: -5, vigencia_curso_alturas_meses: 12, dias_aviso_vencimiento_sst: 30 },
+      { vigencia_examen_ingreso_meses: 121, vigencia_curso_alturas_meses: 12, dias_aviso_vencimiento_sst: 30 },
+      { vigencia_examen_ingreso_meses: 12, vigencia_curso_alturas_meses: 12.5, dias_aviso_vencimiento_sst: 30 },
+      { vigencia_examen_ingreso_meses: 12, vigencia_curso_alturas_meses: 12, dias_aviso_vencimiento_sst: 181 },
+      { vigencia_examen_ingreso_meses: 12, vigencia_curso_alturas_meses: 12, dias_aviso_vencimiento_sst: 0 },
+      {}
+    ];
+
+    for (const payload of invalidPayloads) {
+      const res = await fetch(`${baseUrl}/api/empresas/vigencias-sst`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify(payload)
+      });
+      assert.equal(res.status, 400);
+      const body = await res.json();
+      assert.equal(body.ok, false);
+    }
+
+    const db = require('../src/config/db');
+    const origQuery = db.query.bind(db);
+    let updatedParams = null;
+    db.query = async (sql, params) => {
+      const s = String(sql);
+      if (s.includes('UPDATE empresas SET')) {
+        updatedParams = params;
+        return [{ affectedRows: 1 }];
+      }
+      if (s.includes('FROM empresas')) {
+        return [[{
+          id: 1,
+          vigencia_examen_ingreso_meses: 24,
+          vigencia_curso_alturas_meses: 18,
+          dias_aviso_vencimiento_sst: 45
+        }]];
+      }
+      return [[]];
+    };
+    try {
+      const okPatch = await fetch(`${baseUrl}/api/empresas/vigencias-sst`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({
+          vigencia_examen_ingreso_meses: 24,
+          vigencia_curso_alturas_meses: 18,
+          dias_aviso_vencimiento_sst: 45
+        })
+      });
+      assert.equal(okPatch.status, 200);
+      const okBody = await okPatch.json();
+      assert.equal(okBody.ok, true);
+      assert.deepEqual(okBody.data, {
+        vigencia_examen_ingreso_meses: 24,
+        vigencia_curso_alturas_meses: 18,
+        dias_aviso_vencimiento_sst: 45
+      });
+      assert.deepEqual(updatedParams, [24, 18, 45, 1]);
+    } finally {
+      db.query = origQuery;
+    }
+  });
+
+  test('verificarVencimientosSST notifica únicamente a administrador e inspector_sst activos (excluyendo encargado) y deduplica alertas', async () => {
+    const filtrados = filtrarDestinatariosSST([
+      { id: 10, rol: 'administrador', estado: 'activo' },
+      { id: 11, rol: 'inspector_sst', estado: 'activo' },
+      { id: 12, rol: 'encargado', estado: 'activo' },
+      { id: 13, rol: 'administrador', estado: 'inactivo' },
+      { id: 14, rol: 'trabajador', estado: 'activo' }
+    ]);
+    assert.deepEqual(filtrados.map((u) => u.id), [10, 11]);
+
+    const dedupStore = new Set();
+    let nextAlertId = 1;
+    let nextNotifId = 100;
+    const notificacionesEnviadas = [];
+
+    const mockExecutor = {
+      async query(sql, params) {
+        const s = String(sql);
+        if (s.includes('FROM empresas')) {
+          return [[{
+            id: 1,
+            vigencia_examen_ingreso_meses: 12,
+            vigencia_curso_alturas_meses: 12,
+            dias_aviso_vencimiento_sst: 30
+          }]];
+        }
+        if (s.includes('FROM usuarios')) {
+          return [[
+            { id: 10, rol: 'administrador', estado: 'activo' },
+            { id: 11, rol: 'inspector_sst', estado: 'activo' },
+            { id: 12, rol: 'encargado', estado: 'activo' },
+            { id: 13, rol: 'inspector_sst', estado: 'inactivo' }
+          ]];
+        }
+        if (s.includes('FROM trabajadores')) {
+          return [[{
+            id: 50,
+            nombre: 'Luis',
+            apellido: 'Ramirez',
+            cedula: '10102020',
+            fecha_examen_ingreso: '2025-06-15', // vence 2026-06-15 -> proximo el 2026-06-01
+            fecha_curso_alturas: '2025-01-10'   // vence 2026-01-10 -> vencido el 2026-06-01
+          }]];
+        }
+        if (s.includes('SELECT usuario_id, trabajador_id') && s.includes('FROM alertas_vencimiento_sst')) {
+          return [[]];
+        }
+        if (s.includes('INSERT IGNORE INTO alertas_vencimiento_sst')) {
+          const key = params.join('|');
+          if (dedupStore.has(key)) {
+            return [{ affectedRows: 0, insertId: 0 }];
+          }
+          dedupStore.add(key);
+          return [{ affectedRows: 1, insertId: nextAlertId++ }];
+        }
+        return [{ affectedRows: 1 }];
+      }
+    };
+
+    const mockNotificador = async (payload) => {
+      notificacionesEnviadas.push(payload);
+      return nextNotifId++;
+    };
+
+    // Primera corrida: 2 documentos (1 proximo + 1 vencido) × 2 destinatarios (admin + inspector_sst) = 4 notificaciones
+    const r1 = await verificarVencimientosSST(1, {
+      executor: mockExecutor,
+      notificador: mockNotificador,
+      hoyIso: '2026-06-01'
+    });
+    assert.equal(r1.evaluados, 1);
+    assert.equal(r1.notificacionesCreadas, 4);
+    assert.equal(notificacionesEnviadas.length, 4);
+    assert.deepEqual(
+      [...new Set(notificacionesEnviadas.map((n) => n.usuario_destino_id))].sort(),
+      [10, 11]
+    );
+    assert.ok(notificacionesEnviadas.some((n) => n.tipo === 'documento_por_vencer' && n.mensaje.includes('Luis Ramirez')));
+    assert.ok(notificacionesEnviadas.some((n) => n.tipo === 'documento_vencido' && n.mensaje.includes('2026-01-10')));
+
+    // Segunda corrida el mismo día: deduplicación impide duplicados (0 nuevas)
+    const r2 = await verificarVencimientosSST(1, {
+      executor: mockExecutor,
+      notificador: mockNotificador,
+      hoyIso: '2026-06-01'
+    });
+    assert.equal(r2.notificacionesCreadas, 0);
+
+    // Transición de estado: el 2026-06-20 el examen de ingreso pasó de 'proximo' a 'vencido' -> 2 nuevas alertas (admin + sst)
+    const r3 = await verificarVencimientosSST(1, {
+      executor: mockExecutor,
+      notificador: mockNotificador,
+      hoyIso: '2026-06-20'
+    });
+    assert.equal(r3.notificacionesCreadas, 2);
   });
 });

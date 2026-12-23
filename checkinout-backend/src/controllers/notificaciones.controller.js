@@ -1,8 +1,19 @@
 const db = require('../config/db');
 const { success, error } = require('../utils/response');
+const {
+  ROLES_DESTINATARIOS_SST,
+  verificarVencimientosSSTConThrottle
+} = require('../services/vencimientosSst.service');
 
 const listar = async (req, res) => {
   try {
+    if (
+      process.env.SKIP_DB_INIT_CHECK !== 'true' &&
+      ROLES_DESTINATARIOS_SST.includes(req.usuario?.rol)
+    ) {
+      await verificarVencimientosSSTConThrottle(req.usuario.empresa_id);
+    }
+
     const [rows] = await db.query(
       `SELECT n.*,
     CONCAT(u.nombre,' ',u.apellido) AS origen_nombre

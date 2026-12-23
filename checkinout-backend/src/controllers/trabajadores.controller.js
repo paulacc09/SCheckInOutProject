@@ -10,6 +10,7 @@ const {
   generarExcelTrabajadores,
   parsearYValidarPlantilla
 } = require('../utils/trabajadoresExcel');
+const { verificarVencimientosSST } = require('../services/vencimientosSst.service');
 
 const sanitizeOptional = (value) => (value ? value : null);
 const cedulaRegex = /^\d{5,15}$/;
@@ -440,6 +441,15 @@ const crear = async (req, res) => {
       }).catch(console.error);
     }
 
+    if (
+      process.env.SKIP_DB_INIT_CHECK !== 'true' &&
+      (fechaExamenSanitized || fechaAlturasSanitized)
+    ) {
+      verificarVencimientosSST(req.usuario.empresa_id, {
+        trabajadorId: result.insertId
+      }).catch((sstErr) => console.error('⚠️ Error evaluando vencimientos SST:', sstErr.message));
+    }
+
     return success(res, { id: result.insertId, usuario_id: usuarioId, rol_sistema: rolFinal }, 201);
   } catch (err) {
     await conn.rollback();
@@ -696,6 +706,15 @@ const actualizar = async (req, res) => {
         apellido: String(apellido).trim(),
         passwordTemporal: passwordTemporalParaCorreo
       }).catch(console.error);
+    }
+
+    if (
+      process.env.SKIP_DB_INIT_CHECK !== 'true' &&
+      (fechaExamenFinal || fechaAlturasFinal)
+    ) {
+      verificarVencimientosSST(req.usuario.empresa_id, {
+        trabajadorId: Number(req.params.id)
+      }).catch((sstErr) => console.error('⚠️ Error evaluando vencimientos SST:', sstErr.message));
     }
 
     try {
@@ -1181,6 +1200,12 @@ const importarExcel = async (req, res) => {
 
     for (const mail of correosPendientes) {
       enviarCorreoBienvenida(mail).catch(console.error);
+    }
+
+    if (process.env.SKIP_DB_INIT_CHECK !== 'true' && importados > 0) {
+      verificarVencimientosSST(empresaId).catch((sstErr) =>
+        console.error('⚠️ Error evaluando vencimientos SST tras importación:', sstErr.message)
+      );
     }
 
     return success(res, {

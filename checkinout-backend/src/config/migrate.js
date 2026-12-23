@@ -11,7 +11,7 @@ const hasColumn = async (executor, tableName, columnName) => {
 };
 
 /**
- * Ejecuta de forma idempotente las migraciones 001 a 006.
+ * Ejecuta de forma idempotente las migraciones 001 a 007.
  * Acepta un pool o conexión compatible con mysql2/promise (`.query()`).
  */
 async function runMigrations(executor) {
@@ -111,6 +111,53 @@ async function runMigrations(executor) {
     );
   }
 
+  if (!(await hasColumn(executor, 'empresas', 'vigencia_examen_ingreso_meses'))) {
+    await executor.query(
+      `ALTER TABLE empresas
+       ADD COLUMN vigencia_examen_ingreso_meses INT NOT NULL DEFAULT 12`
+    );
+  }
+
+  if (!(await hasColumn(executor, 'empresas', 'vigencia_curso_alturas_meses'))) {
+    await executor.query(
+      `ALTER TABLE empresas
+       ADD COLUMN vigencia_curso_alturas_meses INT NOT NULL DEFAULT 12`
+    );
+  }
+
+  if (!(await hasColumn(executor, 'empresas', 'dias_aviso_vencimiento_sst'))) {
+    await executor.query(
+      `ALTER TABLE empresas
+       ADD COLUMN dias_aviso_vencimiento_sst INT NOT NULL DEFAULT 30`
+    );
+  }
+
+  await executor.query(`
+    CREATE TABLE IF NOT EXISTS alertas_vencimiento_sst (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      empresa_id INT NOT NULL,
+      usuario_id INT NOT NULL,
+      trabajador_id INT NOT NULL,
+      tipo_documento ENUM('examen_ingreso', 'curso_alturas') NOT NULL,
+      fecha_vencimiento DATE NOT NULL,
+      estado_alerta ENUM('proximo', 'vencido') NOT NULL,
+      notificacion_id INT NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE KEY uk_alerta_sst_dedup (
+        empresa_id,
+        usuario_id,
+        trabajador_id,
+        tipo_documento,
+        fecha_vencimiento,
+        estado_alerta
+      ),
+      INDEX idx_alertas_sst_empresa_trab (empresa_id, trabajador_id),
+      CONSTRAINT fk_alertas_sst_empresa FOREIGN KEY (empresa_id) REFERENCES empresas(id) ON DELETE CASCADE,
+      CONSTRAINT fk_alertas_sst_usuario FOREIGN KEY (usuario_id) REFERENCES usuarios(id) ON DELETE CASCADE,
+      CONSTRAINT fk_alertas_sst_trabajador FOREIGN KEY (trabajador_id) REFERENCES trabajadores(id) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+
   // Sincronizar usuarios existentes hacia trabajadores (idempotente)
   await executor.query(`
     UPDATE trabajadores t
@@ -138,7 +185,7 @@ async function runMigrations(executor) {
 async function runCli() {
   const pool = require('./db');
   await runMigrations(pool);
-  console.log('✅ Migraciones 001 a 006 verificadas/aplicadas');
+  console.log('✅ Migraciones 001 a 007 verificadas/aplicadas');
   await pool.end();
 }
 

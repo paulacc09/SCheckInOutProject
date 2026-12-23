@@ -16,8 +16,10 @@ const pool = mysql.createPool({
   keepAliveInitialDelay: 10000
 });
 
+let migrationsReady = Promise.resolve();
+
 if (process.env.SKIP_DB_INIT_CHECK !== 'true') {
-  pool.getConnection()
+  migrationsReady = pool.getConnection()
     .then(async conn => {
       console.log('✅ Conexión a MySQL exitosa');
       conn.release();
@@ -33,5 +35,7 @@ if (process.env.SKIP_DB_INIT_CHECK !== 'true') {
       process.exit(1);
     });
 }
+
+pool.migrationsReady = migrationsReady;
 
 module.exports = pool;

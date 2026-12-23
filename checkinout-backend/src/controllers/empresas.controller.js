@@ -1,6 +1,12 @@
 const db = require('../config/db');
 const bcrypt = require('bcryptjs');
 const { success, error } = require('../utils/response');
+const {
+  DEFAULT_VIGENCIA_EXAMEN_MESES,
+  DEFAULT_VIGENCIA_ALTURAS_MESES,
+  DEFAULT_DIAS_AVISO_SST,
+  verificarVencimientosSST
+} = require('../services/vencimientosSst.service');
 
 const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const nitRegex = /^[0-9-]{5,}$/;
@@ -193,4 +199,142 @@ const actualizarNotificaciones = async (req, res) => {
   }
 };
 
-module.exports = { registrar, obtenerNotificaciones, actualizarNotificaciones };
+const parseEnteroEstricto = (val) => {
+  if (val === null || val === undefined || val === '' || typeof val === 'boolean') return null;
+  if (typeof val === 'number') {
+    return Number.isInteger(val) ? val : null;
+  }
+  const str = String(val).trim();
+  if (!/^-?\d+$/.test(str)) return null;
+  const num = Number(str);
+  return Number.isSafeInteger(num) ? num : null;
+};
+
+const obtenerVigenciasSST = async (req, res) => {
+  if (req.usuario?.rol !== 'administrador') {
+    return error(res, 'Solo el administrador puede consultar la configuración de vigencias SST.', 403);
+  }
+  const empresaId = req.usuario.empresa_id;
+  if (!empresaId) return error(res, 'empresa_id no disponible', 400);
+
+  try {
+    const [rows] = await db.query(
+      `SELECT vigencia_examen_ingreso_meses,
+              vigencia_curso_alturas_meses,
+              dias_aviso_vencimiento_sst
+       FROM empresas
+       WHERE id = ?
+       LIMIT 1`,
+      [empresaId]
+    );
+    if (!rows.length) return error(res, 'Empresa no encontrada', 404);
+
+    const r = rows[0];
+    return success(res, {
+      vigencia_examen_ingreso_meses: Number(r.vigencia_examen_ingreso_meses ?? DEFAULT_VIGENCIA_EXAMEN_MESES),
+      vigencia_curso_alturas_meses: Number(r.vigencia_curso_alturas_meses ?? DEFAULT_VIGENCIA_ALTURAS_MESES),
+      dias_aviso_vencimiento_sst: Number(r.dias_aviso_vencimiento_sst ?? DEFAULT_DIAS_AVISO_SST)
+    });
+  } catch (err) {
+    return error(res, err.message, 500);
+  }
+};
+
+const actualizarVigenciasSST = async (req, res) => {
+  if (req.usuario?.rol !== 'administrador') {
+    return error(res, 'Solo el administrador puede actualizar la configuración de vigencias SST.', 403);
+  }
+  const empresaId = req.usuario.empresa_id;
+  if (!empresaId) return error(res, 'empresa_id no disponible', 400);
+
+  const body = req.body || {};
+  const reglas = [
+    {
+      campo: 'vigencia_examen_ingreso_meses',
+      etiqueta: 'La vigencia del examen de ingreso',
+      min: 1,
+      max: 120,
+      unidad: 'meses'
+    },
+    {
+      campo: 'vigencia_curso_alturas_meses',
+      etiqueta: 'La vigencia del curso de alturas',
+      min: 1,
+      max: 120,
+      unidad: 'meses'
+    },
+    {
+      campo: 'dias_aviso_vencimiento_sst',
+      etiqueta: 'Los días de anticipación para aviso SST',
+      min: 1,
+      max: 180,
+      unidad: 'días'
+    }
+  ];
+
+  const fields = [];
+  const params = [];
+
+  for (const regla of reglas) {
+    if (Object.prototype.hasOwnProperty.call(body, regla.campo)) {
+      const parsed = parseEnteroEstricto(body[regla.campo]);
+      if (parsed === null || parsed < regla.min || parsed > regla.max) {
+        return error(
+          res,
+          `${regla.etiqueta} debe ser un número entero entre ${regla.min} y ${regla.max} ${regla.unidad}.`,
+          400
+        );
+      }
+      fields.push(`${regla.campo} = ?`);
+      params.push(parsed);
+    }
+  }
+
+  if (fields.length === 0) {
+    return error(res, 'Debes enviar al menos un parámetro de vigencia SST para actualizar.', 400);
+  }
+
+  try {
+    params.push(empresaId);
+    const [updRes] = await db.query(
+      `UPDATE empresas SET ${fields.join(', ')} WHERE id = ?`,
+      params
+    );
+    if (!updRes.affectedRows) {
+      return error(res, 'Empresa no encontrada', 404);
+    }
+
+    const [rows] = await db.query(
+      `SELECT vigencia_examen_ingreso_meses,
+              vigencia_curso_alturas_meses,
+              dias_aviso_vencimiento_sst
+       FROM empresas
+       WHERE id = ?
+       LIMIT 1`,
+      [empresaId]
+    );
+    const r = rows[0] || {};
+
+    try {
+      await verificarVencimientosSST(empresaId);
+    } catch (evalErr) {
+      console.error('⚠️ Error evaluando vencimientos SST tras actualizar vigencias:', evalErr.message);
+    }
+
+    return success(res, {
+      vigencia_examen_ingreso_meses: Number(r.vigencia_examen_ingreso_meses ?? DEFAULT_VIGENCIA_EXAMEN_MESES),
+      vigencia_curso_alturas_meses: Number(r.vigencia_curso_alturas_meses ?? DEFAULT_VIGENCIA_ALTURAS_MESES),
+      dias_aviso_vencimiento_sst: Number(r.dias_aviso_vencimiento_sst ?? DEFAULT_DIAS_AVISO_SST)
+    });
+  } catch (err) {
+    return error(res, err.message, 500);
+  }
+};
+
+module.exports = {
+  registrar,
+  obtenerNotificaciones,
+  actualizarNotificaciones,
+  obtenerVigenciasSST,
+  actualizarVigenciasSST
+};
