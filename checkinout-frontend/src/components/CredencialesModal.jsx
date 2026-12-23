@@ -53,8 +53,9 @@ export default function CredencialesModal({ open, onClose, datos }) {
           <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 flex items-start gap-2.5 text-emerald-800">
             <CheckCircle2 className="w-5 h-5 shrink-0 mt-0.5 text-emerald-600" />
             <div className="min-w-0">
-              <p className="font-semibold">
-                Correo con clave temporal enviado a {datos.email}
+              <p className="font-semibold break-words">
+                Correo con clave temporal enviado a{" "}
+                <span className="inline-block break-words">{datos.email}</span>
               </p>
               <p className="text-xs mt-1 text-emerald-700">
                 También puedes copiar la clave temporal abajo como respaldo por si tarda en llegar o cae en spam.
@@ -84,20 +85,22 @@ export default function CredencialesModal({ open, onClose, datos }) {
 
         <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2">
           {nombreCompleto && (
-            <div className="flex justify-between gap-2 text-xs">
-              <span className="text-slate-500">Usuario</span>
-              <span className="font-medium text-slate-800 text-right">{nombreCompleto}</span>
+            <div className="flex justify-between items-baseline gap-3 text-xs">
+              <span className="text-slate-500 shrink-0">Usuario</span>
+              <span className="font-medium text-slate-800 text-right break-words">{nombreCompleto}</span>
             </div>
           )}
           {rolLabel && (
-            <div className="flex justify-between gap-2 text-xs">
-              <span className="text-slate-500">Rol</span>
-              <span className="font-medium text-slate-800">{rolLabel}</span>
+            <div className="flex justify-between items-baseline gap-3 text-xs">
+              <span className="text-slate-500 shrink-0">Rol</span>
+              <span className="font-medium text-slate-800 text-right">{rolLabel}</span>
             </div>
           )}
-          <div className="flex justify-between gap-2 text-xs">
-            <span className="text-slate-500">Correo de ingreso</span>
-            <span className="font-mono text-slate-800 break-all text-right">{datos.email}</span>
+          <div className="space-y-0.5 text-xs">
+            <span className="block text-slate-500 shrink-0">Correo de ingreso</span>
+            <p className="font-mono text-xs sm:text-[13px] font-medium text-slate-800 break-words leading-snug">
+              {datos.email}
+            </p>
           </div>
 
           {datos.password_temporal && (

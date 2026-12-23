@@ -1877,6 +1877,8 @@ describe('SCheckInOut Backend Smoke Tests', () => {
 
     // Backup de env de correo para que en el smoke test no salga tráfico externo
     const savedEnv = {
+      GOOGLE_MAIL_WEBHOOK_URL: process.env.GOOGLE_MAIL_WEBHOOK_URL,
+      GOOGLE_MAIL_WEBHOOK_TOKEN: process.env.GOOGLE_MAIL_WEBHOOK_TOKEN,
       RESEND_API_KEY: process.env.RESEND_API_KEY,
       BREVO_API_KEY: process.env.BREVO_API_KEY,
       SMTP_HOST: process.env.SMTP_HOST,
@@ -1950,5 +1952,98 @@ describe('SCheckInOut Backend Smoke Tests', () => {
         if (v !== undefined) process.env[k] = v;
       }
     }
+  });
+
+  test('mailer.js soporta Google Apps Script HTTPS como prioridad 1 (éxito, error controlado y HTML sin filtrar token)', async () => {
+    const webhookUrl = 'https://script.google.com/macros/s/AKfycbx-demo-deploy-id/exec';
+    const secretToken = 'gs_super_secret_token_987654';
+
+    // 1. Envío exitoso: verifica prioridad sobre Resend, redirect:'follow' y payload completo
+    let capturedUrl = '';
+    let capturedOpts = null;
+    const resOk = await sendMail(
+      {
+        to: 'paula.acosta1@estudiantesunibague.edu.co',
+        subject: 'Tus credenciales de acceso',
+        html: '<p>Bienvenido, tu clave es <b>Temp1234</b></p>'
+      },
+      {
+        env: {
+          GOOGLE_MAIL_WEBHOOK_URL: webhookUrl,
+          GOOGLE_MAIL_WEBHOOK_TOKEN: secretToken,
+          EMAIL_FROM_NAME: 'SCheckInOut',
+          RESEND_API_KEY: 're_should_not_be_used'
+        },
+        fetchImpl: async (url, opts) => {
+          capturedUrl = url;
+          capturedOpts = opts;
+          return {
+            ok: true,
+            status: 200,
+            async text() {
+              return JSON.stringify({ ok: true, id: 'gs_msg_001' });
+            }
+          };
+        }
+      }
+    );
+    assert.equal(resOk.enviado, true);
+    assert.equal(resOk.proveedor, 'google_script');
+    assert.equal(resOk.error, null);
+    assert.equal(capturedUrl, webhookUrl);
+    assert.equal(capturedOpts.method, 'POST');
+    assert.equal(capturedOpts.redirect, 'follow');
+    assert.equal(capturedOpts.headers['Content-Type'], 'application/json');
+    const payload = JSON.parse(capturedOpts.body);
+    assert.equal(payload.token, secretToken);
+    assert.equal(payload.to, 'paula.acosta1@estudiantesunibague.edu.co');
+    assert.equal(payload.subject, 'Tus credenciales de acceso');
+    assert.equal(payload.html, '<p>Bienvenido, tu clave es <b>Temp1234</b></p>');
+    assert.ok(payload.text.includes('Temp1234'));
+    assert.equal(payload.fromName, 'SCheckInOut');
+
+    // 2. Respuesta JSON con error controlado ({ ok: false, error: 'Token inválido' })
+    const resCtrlErr = await sendMail(
+      { to: 'sst@empresa.com', subject: 'Prueba', html: '<p>Hola</p>' },
+      {
+        env: {
+          GOOGLE_MAIL_WEBHOOK_URL: webhookUrl,
+          GOOGLE_MAIL_WEBHOOK_TOKEN: secretToken
+        },
+        fetchImpl: async () => ({
+          ok: true,
+          status: 200,
+          async text() {
+            return JSON.stringify({ ok: false, error: 'Token inválido' });
+          }
+        })
+      }
+    );
+    assert.equal(resCtrlErr.enviado, false);
+    assert.equal(resCtrlErr.proveedor, 'google_script');
+    assert.equal(resCtrlErr.error, 'Token inválido');
+
+    // 3. Respuesta HTML inesperada (ej. acceso no público): no lanza error ni filtra token/URL
+    const resHtml = await sendMail(
+      { to: 'sst@empresa.com', subject: 'Prueba', html: '<p>Hola</p>' },
+      {
+        env: {
+          GOOGLE_MAIL_WEBHOOK_URL: webhookUrl,
+          GOOGLE_MAIL_WEBHOOK_TOKEN: secretToken
+        },
+        fetchImpl: async () => ({
+          ok: true,
+          status: 200,
+          async text() {
+            return `<!DOCTYPE html><html><body>Iniciar sesión ${secretToken}</body></html>`;
+          }
+        })
+      }
+    );
+    assert.equal(resHtml.enviado, false);
+    assert.equal(resHtml.proveedor, 'google_script');
+    assert.match(resHtml.error, /no devolvió JSON/i);
+    assert.equal(resHtml.error.includes(secretToken), false);
+    assert.equal(resHtml.error.includes(webhookUrl), false);
   });
 });

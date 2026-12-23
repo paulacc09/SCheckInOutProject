@@ -65,6 +65,102 @@ function htmlATextoPlano(html) {
     .trim();
 }
 
+async function enviarViaGoogleScript({
+  to,
+  subject,
+  html,
+  text,
+  fromName,
+  webhookUrl,
+  webhookToken,
+  fetchImpl = fetch
+}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10000);
+  try {
+    const response = await fetchImpl(webhookUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json'
+      },
+      redirect: 'follow',
+      body: JSON.stringify({
+        token: webhookToken,
+        to,
+        subject,
+        html,
+        text,
+        fromName
+      }),
+      signal: controller.signal
+    });
+
+    const rawText = await response.text();
+    let data = null;
+    try {
+      data = rawText ? JSON.parse(rawText) : null;
+    } catch {
+      return {
+        enviado: false,
+        proveedor: 'google_script',
+        error:
+          'Google Apps Script no devolvió JSON (verifica que el despliegue esté publicado con acceso para Cualquier persona).'
+      };
+    }
+
+    if (!data || typeof data !== 'object') {
+      return {
+        enviado: false,
+        proveedor: 'google_script',
+        error:
+          'Google Apps Script no devolvió JSON (verifica que el despliegue esté publicado con acceso para Cualquier persona).'
+      };
+    }
+
+    if (response.ok && data.ok === true) {
+      return {
+        enviado: true,
+        proveedor: 'google_script',
+        id: data.id || null,
+        error: null
+      };
+    }
+
+    const rawErr = String(
+      data.error || data.message || `Error HTTP ${response.status} en Google Apps Script`
+    );
+    const msg =
+      rawErr.includes(webhookToken) || rawErr.includes(webhookUrl)
+        ? 'Error en Google Apps Script'
+        : rawErr;
+    return {
+      enviado: false,
+      proveedor: 'google_script',
+      error: msg
+    };
+  } catch (err) {
+    if (err?.name === 'AbortError') {
+      return {
+        enviado: false,
+        proveedor: 'google_script',
+        error: 'Tiempo de espera agotado al conectar con Google Apps Script.'
+      };
+    }
+    const rawMsg = String(err?.message || 'Error de red al conectar con Google Apps Script.');
+    const seguro =
+      rawMsg.includes(webhookToken) || rawMsg.includes(webhookUrl)
+        ? 'Error de red al conectar con Google Apps Script.'
+        : rawMsg;
+    return {
+      enviado: false,
+      proveedor: 'google_script',
+      error: seguro
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function enviarViaResend({ to, subject, html, text, from, apiKey, fetchImpl = fetch }) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 10000);
@@ -197,12 +293,33 @@ async function sendMail({ to, subject, html, text }, options = {}) {
   }
 
   const from = resolverRemitente(env);
+  const fromName = String(env.EMAIL_FROM_NAME || 'CheckInOut').trim() || 'CheckInOut';
   const textFinal = text || htmlATextoPlano(html);
+  const googleWebhookUrl = String(env.GOOGLE_MAIL_WEBHOOK_URL || '').trim();
+  const googleWebhookToken = String(env.GOOGLE_MAIL_WEBHOOK_TOKEN || '').trim();
   const resendKey = String(env.RESEND_API_KEY || '').trim();
   const brevoKey = String(env.BREVO_API_KEY || '').trim();
   const smtpConfig = resolverConfigSMTP(env);
 
-  // Prioridad 1: Resend HTTPS (puerto 443, nunca bloqueado en Railway)
+  // Prioridad 1: Google Apps Script Web App por HTTPS (puerto 443, Gmail directo)
+  if (googleWebhookUrl && googleWebhookToken) {
+    const res = await enviarViaGoogleScript({
+      to: String(to).trim(),
+      subject,
+      html,
+      text: textFinal,
+      fromName,
+      webhookUrl: googleWebhookUrl,
+      webhookToken: googleWebhookToken,
+      fetchImpl
+    });
+    if (!res.enviado) {
+      console.warn(`⚠️ [Mailer/GoogleScript] No se pudo enviar correo a ${to}: ${res.error}`);
+    }
+    return res;
+  }
+
+  // Prioridad 2: Resend HTTPS (puerto 443, nunca bloqueado en Railway)
   if (resendKey) {
     const res = await enviarViaResend({
       to: String(to).trim(),
@@ -219,7 +336,7 @@ async function sendMail({ to, subject, html, text }, options = {}) {
     return res;
   }
 
-  // Prioridad 2: Brevo HTTPS (si ya está configurado)
+  // Prioridad 3: Brevo HTTPS (si ya está configurado)
   if (brevoKey) {
     const res = await enviarViaBrevo({
       to: String(to).trim(),
@@ -236,7 +353,7 @@ async function sendMail({ to, subject, html, text }, options = {}) {
     return res;
   }
 
-  // Prioridad 3: SMTP con Nodemailer y timeouts cortos
+  // Prioridad 4: SMTP con Nodemailer y timeouts cortos
   if (smtpConfig) {
     const res = await enviarViaSMTP({
       to: String(to).trim(),
@@ -254,7 +371,7 @@ async function sendMail({ to, subject, html, text }, options = {}) {
   }
 
   const msg =
-    'Servicio de correo no configurado (define RESEND_API_KEY o variables SMTP_* en Railway).';
+    'Servicio de correo no configurado (define GOOGLE_MAIL_WEBHOOK_URL/GOOGLE_MAIL_WEBHOOK_TOKEN, RESEND_API_KEY o variables SMTP_* en Railway).';
   console.warn(`⚠️ [Mailer] ${msg}`);
   return {
     enviado: false,
