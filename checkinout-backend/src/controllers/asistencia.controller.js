@@ -139,6 +139,32 @@ const cerrarJornada = async (req, res) => {
   }
 };
 
+const fechaActualColombiaIso = () => {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Bogota',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).format(new Date());
+  } catch {
+    return new Date().toISOString().slice(0, 10);
+  }
+};
+
+const normalizarFechaSoloDia = (valor) => {
+  if (valor == null || valor === '') return '';
+  if (valor instanceof Date) {
+    if (Number.isNaN(valor.getTime())) return '';
+    const y = valor.getUTCFullYear();
+    const m = String(valor.getUTCMonth() + 1).padStart(2, '0');
+    const d = String(valor.getUTCDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+  const match = String(valor).trim().match(/^(\d{4}-\d{2}-\d{2})/);
+  return match ? match[1] : '';
+};
+
 const registrarAsistencia = async (req, res) => {
   const { cedula, documento, tipo, obra_id, metodo = 'cedula' } = req.body;
   const cedulaFinal = String(cedula ?? documento ?? '').trim();
@@ -146,11 +172,28 @@ const registrarAsistencia = async (req, res) => {
   if (!['ingreso', 'salida'].includes(tipo)) return error(res, 'tipo debe ser ingreso o salida');
 
   try {
+    const empresaId = req.usuario?.empresa_id;
     const [trabajador] = await db.query(
-      `SELECT id FROM trabajadores WHERE cedula=? AND estado='activo'`,
-      [cedulaFinal]
+      empresaId
+        ? `SELECT id, estado, fecha_retiro FROM trabajadores WHERE cedula = ? AND empresa_id = ? LIMIT 1`
+        : `SELECT id, estado, fecha_retiro FROM trabajadores WHERE cedula = ? LIMIT 1`,
+      empresaId ? [cedulaFinal, empresaId] : [cedulaFinal]
     );
     if (!trabajador.length) return error(res, 'Trabajador no encontrado o inactivo', 404);
+
+    const trab = trabajador[0];
+    const fechaRetiroIso = normalizarFechaSoloDia(trab.fecha_retiro);
+    const hoyIso = fechaActualColombiaIso();
+    if (fechaRetiroIso && fechaRetiroIso <= hoyIso) {
+      return error(
+        res,
+        `El trabajador se encuentra retirado desde ${fechaRetiroIso} y no puede registrar asistencia.`,
+        400
+      );
+    }
+    if (trab.estado !== 'activo') {
+      return error(res, 'Trabajador no encontrado o inactivo', 404);
+    }
 
     const [jornada] = await db.query(
       `SELECT id FROM jornadas_asistencia WHERE obra_id=? AND estado='abierta'`,
@@ -158,7 +201,7 @@ const registrarAsistencia = async (req, res) => {
     );
     if (!jornada.length) return error(res, 'No hay jornada abierta para esta obra', 400);
 
-    const trabajador_id = trabajador[0].id;
+    const trabajador_id = trab.id;
     const jornada_id = jornada[0].id;
 
     const ahora = new Date();
@@ -256,7 +299,9 @@ const resumenAsistencia = async (req, res) => {
       FROM trabajadores t
       LEFT JOIN asignaciones a ON a.trabajador_id = t.id AND a.estado = 'activo'
       LEFT JOIN obras ob ON ob.id = a.obra_id
-      WHERE t.empresa_id = ? AND t.estado = 'activo'
+      WHERE t.empresa_id = ?
+        AND t.estado = 'activo'
+        AND (t.fecha_retiro IS NULL OR t.fecha_retiro > CURDATE())
     `;
     const paramsEsp = [empresaId];
     if (obraParam) {

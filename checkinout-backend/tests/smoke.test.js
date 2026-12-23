@@ -9,7 +9,11 @@ const jwt = require('jsonwebtoken');
 
 const app = require('../app');
 const { success, error } = require('../src/utils/response');
-const { runMigrations, normalizarTextosExistentes } = require('../src/config/migrate');
+const {
+  runMigrations,
+  normalizarTextosExistentes,
+  sincronizarTrabajadoresRetirados
+} = require('../src/config/migrate');
 const {
   normalizarTitleCase,
   normalizarOracion,
@@ -1630,6 +1634,147 @@ describe('SCheckInOut Backend Smoke Tests', () => {
       assert.equal(releasedErr, true);
     } finally {
       db.getConnection = origGetConn;
+    }
+  });
+
+  test('Trabajadores retirados (fecha_retiro <= hoy): crear/importar persisten inactivo + asignación retirada, migrate.js sanea y asistencia rechaza con 400', async () => {
+    const adminToken = jwt.sign(
+      { id: 1, rol: 'administrador', empresa_id: 1, email: 'admin@test.com' },
+      process.env.JWT_SECRET,
+      { expiresIn: '1h' }
+    );
+    const db = require('../src/config/db');
+    const origGetConn = db.getConnection.bind(db);
+    const origQuery = db.query.bind(db);
+
+    // 1. POST /api/trabajadores con fecha_retiro <= hoy -> estado='inactivo' y asignaciones.estado='retirado'
+    const crearQueries = [];
+    db.getConnection = async () => ({
+      async beginTransaction() {},
+      async commit() {},
+      async rollback() {},
+      release() {},
+      async query(sql, params) {
+        const s = String(sql).replace(/\s+/g, ' ').trim();
+        crearQueries.push({ sql: s, params });
+        if (s.startsWith('INSERT INTO trabajadores')) return [{ insertId: 88 }];
+        return [[]];
+      }
+    });
+    try {
+      const crearRes = await fetch(`${baseUrl}/api/trabajadores`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({
+          nombre: 'Carlos',
+          apellido: 'Retirado',
+          cedula: '1099887766',
+          fecha_ingreso: '2024-01-10',
+          fecha_retiro: '2025-05-01',
+          obra_id: 3
+        })
+      });
+      assert.equal(crearRes.status, 201);
+      const crearBody = await crearRes.json();
+      assert.equal(crearBody.ok, true);
+      assert.equal(crearBody.data.estado, 'inactivo');
+      assert.equal(crearBody.data.estado_laboral, 'retirado');
+      assert.equal(crearBody.data.es_retirado, true);
+
+      const insTrab = crearQueries.find((q) => q.sql.startsWith('INSERT INTO trabajadores'));
+      assert.ok(insTrab);
+      assert.equal(insTrab.params[insTrab.params.length - 1], 'inactivo');
+
+      const insAsig = crearQueries.find((q) => q.sql.startsWith('INSERT INTO asignaciones'));
+      assert.ok(insAsig);
+      assert.match(insAsig.sql, /'retirado'/);
+      assert.equal(insAsig.sql.includes("'activo'"), false);
+    } finally {
+      db.getConnection = origGetConn;
+    }
+
+    // 2. POST /api/trabajadores/importar con fecha_retiro <= hoy -> estado='inactivo' y asignaciones.estado='retirado'
+    const impWb = new ExcelJS.Workbook();
+    const impSheet = impWb.addWorksheet('Trabajadores');
+    impSheet.addRow(PLANTILLA_COLUMNAS);
+    impSheet.addRow([
+      'Elena', 'Salazar', 'CC', '1055667788', '1990-02-10', '2024-02-01', '2025-03-15',
+      '', '', 'F', '3001112233', '', '', '', 'trabajador', '', 'Obra Norte'
+    ]);
+    const impBuf = await impWb.xlsx.writeBuffer();
+    const impQueries = [];
+    db.getConnection = async () => ({
+      async beginTransaction() {},
+      async commit() {},
+      async rollback() {},
+      release() {},
+      async query(sql, params) {
+        const s = String(sql).replace(/\s+/g, ' ').trim();
+        impQueries.push({ sql: s, params });
+        if (s.includes('FROM subcargos')) return [[]];
+        if (s.includes('FROM obras')) return [[{ id: 7, codigo: 'OBRA-007', nombre: 'Obra Norte' }]];
+        if (s.includes('FROM trabajadores')) return [[]];
+        if (s.includes('FROM usuarios')) return [[]];
+        if (s.startsWith('INSERT INTO trabajadores')) return [{ insertId: 91 }];
+        return [{ affectedRows: 1 }];
+      }
+    });
+    try {
+      const fd = new FormData();
+      fd.append(
+        'archivo',
+        new Blob([impBuf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
+        'retirados.xlsx'
+      );
+      const impRes = await fetch(`${baseUrl}/api/trabajadores/importar`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${adminToken}` },
+        body: fd
+      });
+      assert.equal(impRes.status, 200);
+      const impBody = await impRes.json();
+      assert.equal(impBody.ok, true);
+      assert.equal(impBody.data.importados, 1);
+
+      const insTrabImp = impQueries.find((q) => q.sql.startsWith('INSERT INTO trabajadores'));
+      assert.ok(insTrabImp);
+      assert.equal(insTrabImp.params[insTrabImp.params.length - 1], 'inactivo');
+
+      const insAsigImp = impQueries.find((q) => q.sql.startsWith('INSERT INTO asignaciones'));
+      assert.ok(insAsigImp);
+      assert.match(insAsigImp.sql, /'retirado'/);
+    } finally {
+      db.getConnection = origGetConn;
+    }
+
+    // 3. Saneamiento idempotente en migrate.js corrige trabajadores y asignaciones retiradas
+    const migSqls = [];
+    await sincronizarTrabajadoresRetirados({
+      async query(sql) {
+        migSqls.push(String(sql).replace(/\s+/g, ' ').trim());
+        return [{ affectedRows: 1 }];
+      }
+    });
+    assert.ok(migSqls.some((s) => s.includes("UPDATE trabajadores SET estado = 'inactivo'") && s.includes('fecha_retiro <= CURDATE()')));
+    assert.ok(migSqls.some((s) => s.includes("UPDATE asignaciones a") && s.includes("a.estado = 'retirado'")));
+
+    // 4. POST /api/asistencia/registrar rechaza con 400 a trabajador con fecha_retiro <= hoy
+    db.query = async () => [[{ id: 88, estado: 'inactivo', fecha_retiro: '2025-05-01' }]];
+    try {
+      const asisRes = await fetch(`${baseUrl}/api/asistencia/registrar`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ cedula: '1099887766', tipo: 'ingreso', obra_id: 3 })
+      });
+      assert.equal(asisRes.status, 400);
+      const asisBody = await asisRes.json();
+      assert.equal(asisBody.ok, false);
+      assert.equal(
+        asisBody.message,
+        'El trabajador se encuentra retirado desde 2025-05-01 y no puede registrar asistencia.'
+      );
+    } finally {
+      db.query = origQuery;
     }
   });
 });

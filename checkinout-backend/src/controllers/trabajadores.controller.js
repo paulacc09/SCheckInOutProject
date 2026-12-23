@@ -27,12 +27,49 @@ const fechaIsoRegex = /^\d{4}-\d{2}-\d{2}$/;
 
 const normalizarFechaInput = (valor) => {
   if (valor == null) return '';
+  if (valor instanceof Date) {
+    if (Number.isNaN(valor.getTime())) return '';
+    const y = valor.getUTCFullYear();
+    const m = String(valor.getUTCMonth() + 1).padStart(2, '0');
+    const d = String(valor.getUTCDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
   const str = String(valor).trim();
   if (!str) return '';
   if (/^\d{4}-\d{2}-\d{2}T/.test(str)) {
     return str.slice(0, 10);
   }
   return str;
+};
+
+const fechaActualColombiaIso = () => {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Bogota',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).format(new Date());
+  } catch {
+    return new Date().toISOString().slice(0, 10);
+  }
+};
+
+const esRetiradoEfectivo = (fechaRetiro, hoyIso = fechaActualColombiaIso()) => {
+  const f = normalizarFechaInput(fechaRetiro);
+  return Boolean(f && fechaIsoRegex.test(f) && f <= hoyIso);
+};
+
+const enriquecerEstadoLaboral = (row, hoyIso = fechaActualColombiaIso()) => {
+  const esRetirado = esRetiradoEfectivo(row?.fecha_retiro, hoyIso);
+  const estadoBase = String(row?.estado || 'activo').toLowerCase();
+  const estadoLaboral = esRetirado ? 'retirado' : estadoBase === 'inactivo' ? 'inactivo' : 'activo';
+  return {
+    ...row,
+    es_retirado: esRetirado,
+    estado_laboral: estadoLaboral,
+    estado_visual: estadoLaboral
+  };
 };
 
 const esFechaValidaIso = (valor) => {
@@ -169,8 +206,42 @@ const validarDatosTrabajador = (datos, res) => {
   return true;
 };
 
-const asignarObraSiCorresponde = async ({ trabajadorId, obraId, executor = db }) => {
+const asignarObraSiCorresponde = async ({
+  trabajadorId,
+  obraId,
+  retirado = false,
+  fechaRetiro = null,
+  executor = db
+}) => {
   const obraIdSanitized = sanitizeOptional(obraId);
+
+  if (retirado) {
+    const fechaRetiroFinal = normalizarFechaInput(fechaRetiro) || fechaActualColombiaIso();
+    await executor.query(
+      `UPDATE asignaciones
+       SET estado = 'retirado', fecha_retiro = ?
+       WHERE trabajador_id = ? AND estado = 'activo'`,
+      [fechaRetiroFinal, trabajadorId]
+    );
+    if (obraIdSanitized) {
+      const [existeRetiro] = await executor.query(
+        `SELECT id
+         FROM asignaciones
+         WHERE trabajador_id = ? AND obra_id = ? AND estado = 'retirado'
+         LIMIT 1`,
+        [trabajadorId, obraIdSanitized]
+      );
+      if (!existeRetiro.length) {
+        await executor.query(
+          `INSERT INTO asignaciones (trabajador_id, obra_id, fecha_asignacion, fecha_retiro, estado)
+           VALUES (?, ?, CURDATE(), ?, 'retirado')`,
+          [trabajadorId, obraIdSanitized, fechaRetiroFinal]
+        );
+      }
+    }
+    return;
+  }
+
   if (!obraIdSanitized) return;
 
   const [existeAsignacion] = await executor.query(
@@ -201,6 +272,7 @@ const listar = async (req, res) => {
   try {
     const empresaId = req.usuario.empresa_id;
     const { q = "", estado, obra_id, page = "1", limit = "15" } = req.query;
+    const hoyIso = fechaActualColombiaIso();
 
     let pageNum = parseInt(page, 10);
     let limitNum = parseInt(limit, 10);
@@ -212,9 +284,15 @@ const listar = async (req, res) => {
     let whereClause = `WHERE t.empresa_id = ?`;
     const paramsBase = [empresaId];
 
-    if (estado === 'activo' || estado === 'inactivo') {
-      whereClause += ` AND t.estado = ?`;
-      paramsBase.push(estado);
+    if (estado === 'activo') {
+      whereClause += ` AND t.estado = 'activo' AND (t.fecha_retiro IS NULL OR t.fecha_retiro > ?)`;
+      paramsBase.push(hoyIso);
+    } else if (estado === 'retirado') {
+      whereClause += ` AND t.fecha_retiro IS NOT NULL AND t.fecha_retiro <= ?`;
+      paramsBase.push(hoyIso);
+    } else if (estado === 'inactivo') {
+      whereClause += ` AND t.estado = 'inactivo' AND (t.fecha_retiro IS NULL OR t.fecha_retiro > ?)`;
+      paramsBase.push(hoyIso);
     }
 
     if (obra_id) {
@@ -266,9 +344,10 @@ const listar = async (req, res) => {
     `;
     const listParams = [...paramsBase, limitNum, offset];
     const [rows] = await db.query(listSql, listParams);
+    const trabajadoresEnriquecidos = rows.map((r) => enriquecerEstadoLaboral(r, hoyIso));
 
     return success(res, {
-      trabajadores: rows,
+      trabajadores: trabajadoresEnriquecidos,
       total,
       page: pageNum,
       limit: limitNum,
@@ -293,7 +372,7 @@ const obtener = async (req, res) => {
       WHERE t.id = ? AND t.empresa_id = ?
     `, [req.params.id, req.usuario.empresa_id]);
     if (!rows.length) return error(res, 'Trabajador no encontrado', 404);
-    return success(res, rows[0]);
+    return success(res, enriquecerEstadoLaboral(rows[0]));
   } catch (err) {
     return error(res, err.message, 500);
   }
@@ -370,6 +449,8 @@ const crear = async (req, res) => {
     );
     const subcargoIdSanitized = sanitizeOptional(subcargo_id);
     const obraIdSanitized = sanitizeOptional(obra_id);
+    const retirado = esRetiradoEfectivo(fechaRetiroSanitized);
+    const estadoFinal = retirado ? 'inactivo' : 'activo';
 
     let usuarioId = null;
     let passwordTemporalParaCorreo = null;
@@ -391,7 +472,7 @@ const crear = async (req, res) => {
 
       const [userRes] = await conn.query(
         `INSERT INTO usuarios (empresa_id, nombre, apellido, email, password_hash, rol, obra_id, cedula, tipo_documento, telefono, estado)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'activo')`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           req.usuario.empresa_id,
           nombreNormalizado,
@@ -399,18 +480,19 @@ const crear = async (req, res) => {
           emailSanitized,
           passwordHash,
           rolFinal,
-          rolFinal === 'administrador' ? null : obraIdSanitized,
+          retirado || rolFinal === 'administrador' ? null : obraIdSanitized,
           String(cedula).trim(),
           tipoDocumentoFinal,
-          telefonoSanitized
+          telefonoSanitized,
+          estadoFinal
         ]
       );
       usuarioId = userRes.insertId;
     }
 
     const [result] = await conn.query(
-      `INSERT INTO trabajadores (empresa_id, usuario_id, nombre, apellido, tipo_documento, cedula, fecha_nacimiento, fecha_ingreso, fecha_retiro, fecha_examen_ingreso, fecha_curso_alturas, sexo, telefono, email, contacto_emergencia_nombre, contacto_emergencia_celular, subcargo_id, rol_sistema)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO trabajadores (empresa_id, usuario_id, nombre, apellido, tipo_documento, cedula, fecha_nacimiento, fecha_ingreso, fecha_retiro, fecha_examen_ingreso, fecha_curso_alturas, sexo, telefono, email, contacto_emergencia_nombre, contacto_emergencia_celular, subcargo_id, rol_sistema, estado)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         req.usuario.empresa_id,
         usuarioId,
@@ -429,14 +511,21 @@ const crear = async (req, res) => {
         contactoNombreSanitized,
         contactoCelularSanitized,
         subcargoIdSanitized,
-        rolFinal
+        rolFinal,
+        estadoFinal
       ]
     );
 
-    await asignarObraSiCorresponde({ trabajadorId: result.insertId, obraId: obraIdSanitized, executor: conn });
+    await asignarObraSiCorresponde({
+      trabajadorId: result.insertId,
+      obraId: obraIdSanitized,
+      retirado,
+      fechaRetiro: fechaRetiroSanitized,
+      executor: conn
+    });
     await conn.commit();
 
-    if (passwordTemporalParaCorreo && emailSanitized) {
+    if (passwordTemporalParaCorreo && emailSanitized && !retirado) {
       enviarCorreoBienvenida({
         email: emailSanitized,
         nombre: nombreNormalizado,
@@ -447,6 +536,7 @@ const crear = async (req, res) => {
 
     if (
       process.env.SKIP_DB_INIT_CHECK !== 'true' &&
+      !retirado &&
       (fechaExamenSanitized || fechaAlturasSanitized)
     ) {
       verificarVencimientosSST(req.usuario.empresa_id, {
@@ -454,7 +544,14 @@ const crear = async (req, res) => {
       }).catch((sstErr) => console.error('⚠️ Error evaluando vencimientos SST:', sstErr.message));
     }
 
-    return success(res, { id: result.insertId, usuario_id: usuarioId, rol_sistema: rolFinal }, 201);
+    return success(res, {
+      id: result.insertId,
+      usuario_id: usuarioId,
+      rol_sistema: rolFinal,
+      estado: estadoFinal,
+      estado_laboral: retirado ? 'retirado' : estadoFinal,
+      es_retirado: retirado
+    }, 201);
   } catch (err) {
     await conn.rollback();
     if (err.code === 'ER_DUP_ENTRY') return error(res, 'La cédula ya está registrada');
@@ -555,13 +652,26 @@ const actualizar = async (req, res) => {
     const fechaRetiroFinal = fechaRetiroSanitized !== undefined ? fechaRetiroSanitized : actual.fecha_retiro;
     const fechaExamenFinal = fechaExamenSanitized !== undefined ? fechaExamenSanitized : actual.fecha_examen_ingreso;
     const fechaAlturasFinal = fechaAlturasSanitized !== undefined ? fechaAlturasSanitized : actual.fecha_curso_alturas;
-    const estadoFinal = ['activo', 'inactivo'].includes(estadoSanitized)
-      ? estadoSanitized
-      : actual.estado;
-    const rolFinal = rolSolicitado || actual.rol_sistema || 'trabajador';
+    const retirado = esRetiradoEfectivo(fechaRetiroFinal);
+    const eraRetirado = esRetiradoEfectivo(actual.fecha_retiro);
 
+    let estadoFinal;
+    if (retirado) {
+      estadoFinal = 'inactivo';
+    } else if (estado !== undefined && ['activo', 'inactivo'].includes(estadoSanitized)) {
+      estadoFinal = estadoSanitized;
+    } else if (eraRetirado) {
+      estadoFinal = 'activo';
+    } else {
+      estadoFinal = actual.estado;
+    }
+
+    const rolFinal = rolSolicitado || actual.rol_sistema || 'trabajador';
     let usuarioId = actual.usuario_id || null;
     let passwordTemporalParaCorreo = null;
+    const esAdminEnSesion = usuarioId != null && Number(usuarioId) === Number(req.usuario.id);
+    const estadoUsuarioFinal = retirado && !esAdminEnSesion ? 'inactivo' : estadoFinal;
+    const obraUsuarioFinal = retirado || rolFinal === 'administrador' ? null : obraIdSanitized;
 
     if (ROLES_PLATAFORMA.includes(rolFinal)) {
       const pwdLimpia = password ? String(password).trim() : '';
@@ -586,8 +696,8 @@ const actualizar = async (req, res) => {
               apellidoNormalizado,
               emailSanitized,
               rolFinal,
-              rolFinal === 'administrador' ? null : obraIdSanitized,
-              estadoFinal,
+              obraUsuarioFinal,
+              estadoUsuarioFinal,
               String(cedula).trim(),
               tipoDocumentoFinal,
               telefonoSanitized,
@@ -606,8 +716,8 @@ const actualizar = async (req, res) => {
               apellidoNormalizado,
               emailSanitized,
               rolFinal,
-              rolFinal === 'administrador' ? null : obraIdSanitized,
-              estadoFinal,
+              obraUsuarioFinal,
+              estadoUsuarioFinal,
               String(cedula).trim(),
               tipoDocumentoFinal,
               telefonoSanitized,
@@ -638,11 +748,11 @@ const actualizar = async (req, res) => {
             emailSanitized,
             passwordHash,
             rolFinal,
-            rolFinal === 'administrador' ? null : obraIdSanitized,
+            obraUsuarioFinal,
             String(cedula).trim(),
             tipoDocumentoFinal,
             telefonoSanitized,
-            estadoFinal
+            estadoUsuarioFinal
           ]
         );
         usuarioId = userRes.insertId;
@@ -663,7 +773,7 @@ const actualizar = async (req, res) => {
       } catch (delErr) {
         if (delErr.code === 'ER_ROW_IS_REFERENCED_2') {
           await conn.query(
-            `UPDATE usuarios SET estado = 'inactivo' WHERE id = ? AND empresa_id = ?`,
+            `UPDATE usuarios SET estado = 'inactivo', obra_id = NULL WHERE id = ? AND empresa_id = ?`,
             [oldUserId, req.usuario.empresa_id]
           );
         } else {
@@ -702,7 +812,13 @@ const actualizar = async (req, res) => {
       await conn.rollback();
       return error(res, 'Trabajador no encontrado', 404);
     }
-    await asignarObraSiCorresponde({ trabajadorId: req.params.id, obraId: obraIdSanitized, executor: conn });
+    await asignarObraSiCorresponde({
+      trabajadorId: req.params.id,
+      obraId: obraIdSanitized,
+      retirado,
+      fechaRetiro: fechaRetiroFinal,
+      executor: conn
+    });
     await conn.commit();
 
     if (passwordTemporalParaCorreo && emailSanitized) {
@@ -870,19 +986,6 @@ const descargarPlantilla = async (req, res) => {
   }
 };
 
-const fechaActualColombiaIso = () => {
-  try {
-    return new Intl.DateTimeFormat('en-CA', {
-      timeZone: 'America/Bogota',
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit'
-    }).format(new Date());
-  } catch {
-    return new Date().toISOString().slice(0, 10);
-  }
-};
-
 const exportarExcel = async (req, res) => {
   if (req.usuario?.rol !== 'administrador') {
     return error(res, 'Solo el administrador puede exportar la base de datos de personal.', 403);
@@ -891,15 +994,20 @@ const exportarExcel = async (req, res) => {
   try {
     const empresaId = req.usuario.empresa_id;
     const { estado, obra_id, busqueda, q } = req.query || {};
+    const hoyIso = fechaActualColombiaIso();
 
     let whereClause = 'WHERE t.empresa_id = ?';
     const params = [empresaId];
 
-    if (estado === 'activo' || estado === 'inactivo') {
-      whereClause += ' AND t.estado = ?';
-      params.push(estado);
+    if (estado === 'activo') {
+      whereClause += ` AND t.estado = 'activo' AND (t.fecha_retiro IS NULL OR t.fecha_retiro > ?)`;
+      params.push(hoyIso);
+    } else if (estado === 'inactivo') {
+      whereClause += ` AND t.estado = 'inactivo' AND (t.fecha_retiro IS NULL OR t.fecha_retiro > ?)`;
+      params.push(hoyIso);
     } else if (estado === 'retirado') {
-      whereClause += ' AND t.fecha_retiro IS NOT NULL';
+      whereClause += ' AND t.fecha_retiro IS NOT NULL AND t.fecha_retiro <= ?';
+      params.push(hoyIso);
     }
 
     if (obra_id) {
@@ -1124,6 +1232,11 @@ const importarExcel = async (req, res) => {
       }
 
       const telefonoSanitized = sanitizeOptional(fila.telefono);
+      const fechaRetiroSanitized = sanitizeOptional(
+        fila.fecha_retiro ? String(fila.fecha_retiro).trim().slice(0, 10) : ''
+      );
+      const retirado = esRetiradoEfectivo(fechaRetiroSanitized);
+      const estadoFinal = retirado ? 'inactivo' : 'activo';
       let usuarioId = null;
       let passwordTemporalParaCorreo = null;
 
@@ -1135,7 +1248,7 @@ const importarExcel = async (req, res) => {
           const passwordHash = await bcrypt.hash(passwordTemporalParaCorreo, 10);
           const [userRes] = await conn.query(
             `INSERT INTO usuarios (empresa_id, nombre, apellido, email, password_hash, rol, obra_id, cedula, tipo_documento, telefono, estado)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'activo')`,
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             [
               empresaId,
               nombreNormalizado,
@@ -1143,18 +1256,19 @@ const importarExcel = async (req, res) => {
               emailSanitized,
               passwordHash,
               rolFinal,
-              rolFinal === 'administrador' ? null : obraId,
+              retirado || rolFinal === 'administrador' ? null : obraId,
               cedulaLimpia,
               tipoDocFinal,
-              telefonoSanitized
+              telefonoSanitized,
+              estadoFinal
             ]
           );
           usuarioId = userRes.insertId;
         }
 
         const [trabRes] = await conn.query(
-          `INSERT INTO trabajadores (empresa_id, usuario_id, nombre, apellido, tipo_documento, cedula, fecha_nacimiento, fecha_ingreso, fecha_retiro, fecha_examen_ingreso, fecha_curso_alturas, sexo, telefono, email, contacto_emergencia_nombre, contacto_emergencia_celular, subcargo_id, rol_sistema)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO trabajadores (empresa_id, usuario_id, nombre, apellido, tipo_documento, cedula, fecha_nacimiento, fecha_ingreso, fecha_retiro, fecha_examen_ingreso, fecha_curso_alturas, sexo, telefono, email, contacto_emergencia_nombre, contacto_emergencia_celular, subcargo_id, rol_sistema, estado)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             empresaId,
             usuarioId,
@@ -1164,7 +1278,7 @@ const importarExcel = async (req, res) => {
             cedulaLimpia,
             sanitizeOptional(fila.fecha_nacimiento),
             String(fila.fecha_ingreso).trim().slice(0, 10),
-            sanitizeOptional(fila.fecha_retiro ? String(fila.fecha_retiro).trim().slice(0, 10) : ''),
+            fechaRetiroSanitized,
             sanitizeOptional(normalizarFechaInput(fila.fecha_examen_ingreso)),
             sanitizeOptional(normalizarFechaInput(fila.fecha_curso_alturas)),
             sanitizeOptional(fila.sexo),
@@ -1173,16 +1287,25 @@ const importarExcel = async (req, res) => {
             contactoNombreNormalizado,
             sanitizeOptional(fila.contacto_emergencia_celular),
             subcargoId,
-            rolFinal
+            rolFinal,
+            estadoFinal
           ]
         );
 
         if (obraId) {
-          await conn.query(
-            `INSERT INTO asignaciones (trabajador_id, obra_id, fecha_asignacion, estado)
-             VALUES (?, ?, CURDATE(), 'activo')`,
-            [trabRes.insertId, obraId]
-          );
+          if (retirado) {
+            await conn.query(
+              `INSERT INTO asignaciones (trabajador_id, obra_id, fecha_asignacion, fecha_retiro, estado)
+               VALUES (?, ?, CURDATE(), ?, 'retirado')`,
+              [trabRes.insertId, obraId, fechaRetiroSanitized]
+            );
+          } else {
+            await conn.query(
+              `INSERT INTO asignaciones (trabajador_id, obra_id, fecha_asignacion, estado)
+               VALUES (?, ?, CURDATE(), 'activo')`,
+              [trabRes.insertId, obraId]
+            );
+          }
         }
 
         await conn.commit();
@@ -1191,7 +1314,7 @@ const importarExcel = async (req, res) => {
         if (emailLower && ROLES_PLATAFORMA.includes(rolFinal)) {
           emailsExistentes.add(emailLower);
         }
-        if (passwordTemporalParaCorreo && emailSanitized) {
+        if (passwordTemporalParaCorreo && emailSanitized && !retirado) {
           correosPendientes.push({
             email: emailSanitized,
             nombre: nombreNormalizado,

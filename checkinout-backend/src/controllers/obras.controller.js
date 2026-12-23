@@ -93,7 +93,17 @@ const listar = async (req, res) => {
     let query = `
       SELECT o.*,
         u.nombre AS responsable_nombre, u.apellido AS responsable_apellido,
-        ue.nombre AS encargado_nombre, ue.apellido AS encargado_apellido
+        ue.nombre AS encargado_nombre, ue.apellido AS encargado_apellido,
+        (
+          SELECT COUNT(DISTINCT a.trabajador_id)
+          FROM asignaciones a
+          INNER JOIN trabajadores t ON t.id = a.trabajador_id
+          WHERE a.obra_id = o.id
+            AND a.estado = 'activo'
+            AND t.empresa_id = o.empresa_id
+            AND t.estado = 'activo'
+            AND (t.fecha_retiro IS NULL OR t.fecha_retiro > CURDATE())
+        ) AS personal
       FROM obras o
       LEFT JOIN usuarios u ON u.id = o.responsable_sst_id
       LEFT JOIN usuarios ue ON ue.id = o.encargado_id

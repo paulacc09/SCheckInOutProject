@@ -184,6 +184,38 @@ async function runMigrations(executor) {
   `);
 
   await normalizarTextosExistentes(executor);
+  await sincronizarTrabajadoresRetirados(executor);
+}
+
+async function sincronizarTrabajadoresRetirados(executor) {
+  await executor.query(`
+    UPDATE trabajadores
+    SET estado = 'inactivo'
+    WHERE fecha_retiro IS NOT NULL
+      AND fecha_retiro <= CURDATE()
+      AND estado = 'activo'
+  `);
+
+  await executor.query(`
+    UPDATE asignaciones a
+    INNER JOIN trabajadores t ON t.id = a.trabajador_id
+    SET a.estado = 'retirado',
+        a.fecha_retiro = COALESCE(a.fecha_retiro, t.fecha_retiro)
+    WHERE a.estado = 'activo'
+      AND t.fecha_retiro IS NOT NULL
+      AND t.fecha_retiro <= CURDATE()
+  `);
+
+  await executor.query(`
+    UPDATE usuarios u
+    INNER JOIN trabajadores t ON t.usuario_id = u.id
+    SET u.estado = 'inactivo',
+        u.obra_id = NULL
+    WHERE t.fecha_retiro IS NOT NULL
+      AND t.fecha_retiro <= CURDATE()
+      AND u.estado = 'activo'
+      AND u.rol <> 'administrador'
+  `);
 }
 
 const TABLAS_NORMALIZACION = [
@@ -237,4 +269,4 @@ async function runCli() {
   await pool.end();
 }
 
-module.exports = { runMigrations, normalizarTextosExistentes, runCli };
+module.exports = { runMigrations, normalizarTextosExistentes, sincronizarTrabajadoresRetirados, runCli };

@@ -45,6 +45,34 @@ const badgeRolSistema = (rol) => {
   return "badge badge-muted";
 };
 
+const obtenerEstadoLaboral = (t, hoyIso) => {
+  if (
+    t?.estado_laboral === "retirado" ||
+    t?.estado_visual === "retirado" ||
+    t?.es_retirado === true
+  ) {
+    return "retirado";
+  }
+  const fechaRetiro = t?.fecha_retiro ? String(t.fecha_retiro).slice(0, 10) : "";
+  if (fechaRetiro && fechaRetiro <= hoyIso) {
+    return "retirado";
+  }
+  return String(t?.estado || "activo").toLowerCase() === "inactivo" ? "inactivo" : "activo";
+};
+
+const badgeEstadoLaboral = (estadoLab) => {
+  if (estadoLab === "retirado") {
+    return {
+      label: "Retirado",
+      className: "badge bg-amber-100 text-amber-800 border border-amber-200",
+    };
+  }
+  if (estadoLab === "inactivo") {
+    return { label: "Inactivo", className: "badge badge-muted" };
+  }
+  return { label: "Activo", className: "badge badge-success" };
+};
+
 export default function Personal() {
   const nombreApellidoRegex = /^[A-Za-zÁÉÍÓÚáéíóúÑñÜü\s]{2,50}$/;
   const cedulaRegex = /^\d{5,15}$/;
@@ -309,20 +337,25 @@ export default function Personal() {
     }
   };
 
+  const hoyIso = useMemo(() => fechaHoyIso(), []);
+
   const filtrados = useMemo(
     () =>
-      trabajadores.filter((t) => {
-        const txt = q.toLowerCase();
-        const okQ =
-          !txt ||
-          `${t.nombre} ${t.apellido}`.toLowerCase().includes(txt) ||
-          (t.cedula || "").toLowerCase().includes(txt);
-        const okEstado =
-          !estado ||
-          (estado === "retirado" ? Boolean(t.fecha_retiro) : t.estado === estado);
-        return okQ && okEstado;
-      }),
-    [trabajadores, q, estado]
+      trabajadores
+        .map((t) => ({
+          ...t,
+          estado_visual: obtenerEstadoLaboral(t, hoyIso),
+        }))
+        .filter((t) => {
+          const txt = q.toLowerCase();
+          const okQ =
+            !txt ||
+            `${t.nombre} ${t.apellido}`.toLowerCase().includes(txt) ||
+            (t.cedula || "").toLowerCase().includes(txt);
+          const okEstado = !estado || t.estado_visual === estado;
+          return okQ && okEstado;
+        }),
+    [trabajadores, q, estado, hoyIso]
   );
 
   const { sorted, sortCol, sortDir, toggle } = useSortable(filtrados);
@@ -644,14 +677,16 @@ export default function Personal() {
                     <SortTh col="obra_nombre" sortCol={sortCol} sortDir={sortDir} onSort={toggle}>
                       Obra
                     </SortTh>
-                    <SortTh col="estado" sortCol={sortCol} sortDir={sortDir} onSort={toggle}>
+                    <SortTh col="estado_visual" sortCol={sortCol} sortDir={sortDir} onSort={toggle}>
                       Estado
                     </SortTh>
                     <th />
                   </tr>
                 </thead>
                 <tbody>
-                  {filas.map((t) => (
+                  {filas.map((t) => {
+                    const estBadge = badgeEstadoLaboral(t.estado_visual);
+                    return (
                     <tr key={t.id}>
                       <td className="text-slate-500">{t.id}</td>
                       <td className="font-medium text-slate-800">{t.nombre} {t.apellido}</td>
@@ -664,8 +699,8 @@ export default function Personal() {
                       </td>
                       <td className="text-slate-600">{t.obra_nombre || "—"}</td>
                       <td>
-                        <span className={t.estado === "activo" ? "badge badge-success" : "badge badge-muted"}>
-                          {t.estado}
+                        <span className={estBadge.className}>
+                          {estBadge.label}
                         </span>
                       </td>
                       <td>
@@ -688,7 +723,8 @@ export default function Personal() {
                         </div>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -981,7 +1017,13 @@ export default function Personal() {
           <div className="space-y-4 text-sm">
             <div className="grid grid-cols-2 gap-3">
               <div><span className="text-slate-500 block text-xs">Documento</span><span className="font-mono">{viewing.tipo_documento || "CC"} {viewing.cedula}</span></div>
-              <div><span className="text-slate-500 block text-xs">Estado</span><span className="font-medium capitalize">{viewing.estado}</span></div>
+              <div>
+                <span className="text-slate-500 block text-xs">Estado</span>
+                {(() => {
+                  const est = badgeEstadoLaboral(obtenerEstadoLaboral(viewing, hoyIso));
+                  return <span className={est.className}>{est.label}</span>;
+                })()}
+              </div>
               <div><span className="text-slate-500 block text-xs">Teléfono</span><span>{viewing.telefono || "—"}</span></div>
               <div><span className="text-slate-500 block text-xs">Correo</span><span>{viewing.email || "—"}</span></div>
               <div><span className="text-slate-500 block text-xs">Cargo</span><span>{viewing.subcargo || viewing.subcargo_nombre || "—"}</span></div>
