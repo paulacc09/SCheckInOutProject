@@ -20,3 +20,7 @@ export function importarExcel(archivo) {
     headers: { "Content-Type": "multipart/form-data" },
   });
 }
+
+export function eliminarUsuario(id) {
+  return api.delete(`/usuarios/${encodeURIComponent(Number(id))}`);
+}

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertCircle, AlertTriangle, Download, FileSpreadsheet, Loader2, Pencil, Plus, Search, Trash2, Upload } from "lucide-react";
+import { AlertCircle, Download, FileSpreadsheet, Loader2, Pencil, Plus, Search, Trash2, Upload } from "lucide-react";
 import api from "../../api/axios";
 import TopBar from "../../components/TopBar";
 import Modal from "../../components/Modal";
+import ConfirmDeleteModal from "../../components/ConfirmDeleteModal";
 import PaginationBar from "../../components/PaginationBar";
 import FlashBanner from "../../components/FlashBanner";
 import SortTh from "../../components/SortTh";
@@ -708,61 +709,29 @@ export default function Obras() {
         </form>
       </Modal>
 
-      <Modal
+      <ConfirmDeleteModal
         open={Boolean(obraAEliminar)}
-        onClose={() => {
-          if (!eliminando) setObraAEliminar(null);
-        }}
+        onClose={() => setObraAEliminar(null)}
+        onConfirm={confirmarEliminarObra}
+        loading={eliminando}
         title="Eliminar obra"
-        size="sm"
-        footer={
+        itemTitle={obraAEliminar ? `${obraAEliminar.codigo} — ${obraAEliminar.nombre}` : ""}
+        description="Esta acción no se puede deshacer. Se eliminará la obra junto con sus registros asociados (asignaciones, jornadas, asistencias, novedades y traspasos vinculados)."
+        highlightWarning={
+          obraAEliminar && Number(obraAEliminar.personal) > 0 ? (
+            <>
+              Esta obra tiene <strong>{obraAEliminar.personal}</strong> trabajador(es) asignado(s). Sus perfiles no serán eliminados; quedarán sin esta obra asignada.
+            </>
+          ) : null
+        }
+        secondaryNote={
           <>
-            <button
-              type="button"
-              className="btn btn-outline"
-              disabled={eliminando}
-              onClick={() => setObraAEliminar(null)}
-            >
-              Cancelar
-            </button>
-            <button
-              type="button"
-              className="btn text-white bg-red-600 hover:bg-red-700"
-              disabled={eliminando}
-              onClick={confirmarEliminarObra}
-            >
-              {eliminando && <Loader2 className="w-4 h-4 animate-spin" />}
-              {eliminando ? "Eliminando..." : "Eliminar obra"}
-            </button>
+            Los trabajadores, usuarios y dispositivos <strong>no se eliminarán</strong> del sistema; únicamente quedarán desvinculados de esta obra.
           </>
         }
-      >
-        {obraAEliminar && (
-          <div className="space-y-3 text-sm text-slate-700">
-            <div className="rounded-lg border border-red-200 bg-red-50 p-3 flex items-start gap-2.5 text-red-800">
-              <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5 text-red-600" />
-              <div>
-                <p className="font-semibold">
-                  {obraAEliminar.codigo} — {obraAEliminar.nombre}
-                </p>
-                <p className="text-xs mt-1">
-                  Esta acción no se puede deshacer. Se eliminará la obra junto con sus registros asociados (asignaciones, jornadas, asistencias, novedades y traspasos vinculados).
-                </p>
-              </div>
-            </div>
-
-            {Number(obraAEliminar.personal) > 0 && (
-              <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-                Esta obra tiene <strong>{obraAEliminar.personal}</strong> trabajador(es) asignado(s). Sus perfiles no serán eliminados; quedarán sin esta obra asignada.
-              </div>
-            )}
-
-            <p className="text-xs text-slate-600">
-              Los trabajadores, usuarios y dispositivos <strong>no se eliminarán</strong> del sistema; únicamente quedarán desvinculados de esta obra.
-            </p>
-          </div>
-        )}
-      </Modal>
+        confirmLabel="Eliminar obra"
+        loadingLabel="Eliminando..."
+      />
     </>
   );
 }

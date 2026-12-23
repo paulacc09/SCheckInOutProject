@@ -3,6 +3,7 @@ import { AlertCircle, Download, FileSpreadsheet, Loader2, Pencil, Plus, Search, 
 import api from "../../api/axios";
 import TopBar from "../../components/TopBar";
 import Modal from "../../components/Modal";
+import ConfirmDeleteModal from "../../components/ConfirmDeleteModal";
 import PaginationBar from "../../components/PaginationBar";
 import FlashBanner from "../../components/FlashBanner";
 import SortTh from "../../components/SortTh";
@@ -12,6 +13,7 @@ import {
   descargarPlantilla,
   exportarExcel,
   importarExcel,
+  eliminarUsuario,
   extraerMensajeErrorBlob,
   extraerNombreArchivo,
   fechaHoyIso,
@@ -66,6 +68,8 @@ export default function Roles() {
   const [importando, setImportando] = useState(false);
   const [importError, setImportError] = useState("");
   const [importResultado, setImportResultado] = useState(null);
+  const [usuarioAEliminar, setUsuarioAEliminar] = useState(null);
+  const [eliminando, setEliminando] = useState(false);
 
   const cargar = useCallback(async () => {
     setLoading(true);
@@ -205,18 +209,41 @@ export default function Roles() {
     }
   };
 
-  const eliminar = async (u) => {
-    if (!window.confirm("¿Eliminar este usuario?")) return;
+  const confirmarEliminarUsuario = async () => {
+    if (!usuarioAEliminar) return;
+    setEliminando(true);
     setFlash(null);
     try {
-      await api.delete(`/usuarios/${u.id}`);
-      setFlash({ type: "ok", message: "Usuario eliminado" });
+      const { data } = await eliminarUsuario(usuarioAEliminar.id);
+      if (data?.ok === false) {
+        setFlash({
+          type: "error",
+          message: data.message || data.mensaje || "No se pudo eliminar el usuario",
+        });
+        return;
+      }
+      const nombreCompleto = `${usuarioAEliminar.nombre || ""} ${usuarioAEliminar.apellido || ""}`.trim();
+      const eraUltimoEnPagina = rows.length === 1 && safePage > 1;
+      setUsuarioAEliminar(null);
+      if (eraUltimoEnPagina) {
+        setPage(safePage - 1);
+      }
       await cargar();
+      setFlash({
+        type: "ok",
+        message: `Usuario "${nombreCompleto || usuarioAEliminar.email}" eliminado correctamente`,
+      });
     } catch (err) {
       setFlash({
         type: "error",
-        message: err.response?.data?.message || "No se pudo eliminar",
+        message:
+          err.response?.data?.message ||
+          err.response?.data?.mensaje ||
+          err.message ||
+          "No se pudo eliminar el usuario",
       });
+    } finally {
+      setEliminando(false);
     }
   };
 
@@ -451,11 +478,12 @@ export default function Roles() {
                         </button>
                         <button
                           type="button"
-                          className="p-1.5 rounded-lg hover:bg-slate-100"
-                          onClick={() => eliminar(r)}
-                          title="Eliminar"
+                          className="p-1.5 rounded-lg hover:bg-red-50 text-red-600"
+                          onClick={() => setUsuarioAEliminar(r)}
+                          title="Eliminar usuario"
+                          aria-label={`Eliminar usuario ${r.nombre ?? ""} ${r.apellido ?? ""}`}
                         >
-                          <Trash2 className="w-4 h-4 text-red-600" />
+                          <Trash2 className="w-4 h-4" />
                         </button>
                       </td>
                     </tr>
@@ -705,6 +733,27 @@ export default function Roles() {
           )}
         </form>
       </Modal>
+
+      <ConfirmDeleteModal
+        open={Boolean(usuarioAEliminar)}
+        onClose={() => setUsuarioAEliminar(null)}
+        onConfirm={confirmarEliminarUsuario}
+        loading={eliminando}
+        title="Eliminar usuario"
+        itemTitle={
+          usuarioAEliminar
+            ? `${`${usuarioAEliminar.nombre || ""} ${usuarioAEliminar.apellido || ""}`.trim()} — ${usuarioAEliminar.email || ""}`
+            : ""
+        }
+        description="Esta acción no se puede deshacer. Se revocará definitivamente el acceso de esta cuenta al sistema."
+        secondaryNote={
+          <>
+            Si este usuario estaba vinculado a una ficha en <strong>Gestión Personal</strong>, el trabajador <strong>no se eliminará</strong>; únicamente quedará desvinculado del acceso al sistema.
+          </>
+        }
+        confirmLabel="Eliminar usuario"
+        loadingLabel="Eliminando..."
+      />
     </>
   );
 }

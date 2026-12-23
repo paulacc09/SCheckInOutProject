@@ -1397,6 +1397,15 @@ describe('SCheckInOut Backend Smoke Tests', () => {
       { expiresIn: '1h' }
     );
 
+    const invalidIdRes = await fetch(`${baseUrl}/api/obras/no-numerico`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    assert.equal(invalidIdRes.status, 400);
+    const invalidIdBody = await invalidIdRes.json();
+    assert.equal(invalidIdBody.ok, false);
+    assert.match(invalidIdBody.message, /ID de obra inválido/i);
+
     const db = require('../src/config/db');
     const origGetConn = db.getConnection.bind(db);
 

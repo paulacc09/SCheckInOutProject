@@ -3,6 +3,7 @@ import { Loader2, AlertCircle } from "lucide-react";
 import api from "../../api/axios";
 import TopBar from "../../components/TopBar";
 import EmptyState from "../../components/EmptyState";
+import ConfirmDeleteModal from "../../components/ConfirmDeleteModal";
 import PaginationBar from "../../components/PaginationBar";
 import CamaraFacial from "../../components/CamaraFacial";
 import { BIOMETRIA_HABILITADA } from "../../config/features";
@@ -199,20 +200,32 @@ export default function Asistencia() {
     }
   };
 
-  const cerrarJornada = async () => {
+  const [confirmCerrarOpen, setConfirmCerrarOpen] = useState(false);
+  const [cerrandoJornada, setCerrandoJornada] = useState(false);
+
+  const cerrarJornada = () => {
     if (!jornada?.id) return;
-    if (!window.confirm("¿Cerrar la jornada?")) return;
+    setConfirmCerrarOpen(true);
+  };
+
+  const confirmarCerrarJornada = async () => {
+    if (!jornada?.id) return;
+    setCerrandoJornada(true);
     setErrorJornada("");
     try {
       await api.patch(`/asistencia/jornada/${jornada.id}/cerrar`);
+      setConfirmCerrarOpen(false);
       setJornada(null);
       await cargarResumen(obra?.id);
     } catch (err) {
       setErrorJornada(
         err.response?.data?.mensaje ||
           err.response?.data?.message ||
+          err.message ||
           "No se pudo cerrar la jornada"
       );
+    } finally {
+      setCerrandoJornada(false);
     }
   };
 
@@ -573,6 +586,19 @@ export default function Asistencia() {
           </>
         )}
       </div>
+
+      <ConfirmDeleteModal
+        open={confirmCerrarOpen}
+        onClose={() => setConfirmCerrarOpen(false)}
+        onConfirm={confirmarCerrarJornada}
+        loading={cerrandoJornada}
+        title="Cerrar jornada"
+        itemTitle={obra?.nombre ? `Jornada activa — ${obra.nombre}` : "Jornada activa"}
+        description="Al cerrar la jornada no se podrán registrar más ingresos ni salidas en esta sesión."
+        secondaryNote="Los registros de asistencia ya capturados quedarán guardados en el historial."
+        confirmLabel="Cerrar jornada"
+        loadingLabel="Cerrando..."
+      />
     </>
   );
 }

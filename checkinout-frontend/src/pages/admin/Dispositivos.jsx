@@ -3,6 +3,7 @@ import { Eye, EyeOff, Loader2, Pencil, Plus, Search, Trash2 } from "lucide-react
 import api from "../../api/axios";
 import TopBar from "../../components/TopBar";
 import Modal from "../../components/Modal";
+import ConfirmDeleteModal from "../../components/ConfirmDeleteModal";
 import PaginationBar from "../../components/PaginationBar";
 import FlashBanner from "../../components/FlashBanner";
 import SortTh from "../../components/SortTh";
@@ -31,6 +32,8 @@ export default function Dispositivos() {
   const [tipo, setTipo] = useState("Tablet");
   const [form, setForm] = useState({ nombre: "", idManual: "", obra: "", pin: "" });
   const [formErr, setFormErr] = useState({});
+  const [dispositivoAEliminar, setDispositivoAEliminar] = useState(null);
+  const [eliminando, setEliminando] = useState(false);
 
   const tipos = dispositivosService.getTiposOpciones();
 
@@ -187,15 +190,35 @@ export default function Dispositivos() {
     }
   };
 
-  const eliminar = async (d) => {
-    if (!window.confirm(`¿Eliminar el dispositivo ${d.nombre}?`)) return;
-    setLoading(true);
-    const res = await dispositivosService.remove(d.id);
-    setLoading(false);
-    if (!res.ok) setFlash({ type: "error", message: res.message });
-    else {
-      setFlash({ type: "ok", message: "Dispositivo eliminado" });
+  const confirmarEliminarDispositivo = async () => {
+    if (!dispositivoAEliminar) return;
+    setEliminando(true);
+    setFlash(null);
+    try {
+      const res = await dispositivosService.remove(dispositivoAEliminar.id);
+      if (!res.ok) {
+        setFlash({ type: "error", message: res.message || "No se pudo eliminar el dispositivo" });
+        return;
+      }
+      const etiqueta = `${dispositivoAEliminar.id} — ${dispositivoAEliminar.nombre}`;
+      const eraUltimoEnPagina = pageRows.length === 1 && safePage > 1;
+      setDispositivoAEliminar(null);
+      if (eraUltimoEnPagina) {
+        setPage(safePage - 1);
+      }
       await cargar();
+      setFlash({ type: "ok", message: `Dispositivo "${etiqueta}" eliminado correctamente` });
+    } catch (err) {
+      setFlash({
+        type: "error",
+        message:
+          err.response?.data?.message ||
+          err.response?.data?.mensaje ||
+          err.message ||
+          "No se pudo eliminar el dispositivo",
+      });
+    } finally {
+      setEliminando(false);
     }
   };
 
@@ -300,8 +323,14 @@ export default function Dispositivos() {
                       <button type="button" className="p-1.5 rounded-lg hover:bg-slate-100" onClick={() => abrirEditar(d)}>
                         <Pencil className="w-4 h-4 text-slate-600" />
                       </button>
-                      <button type="button" className="p-1.5 rounded-lg hover:bg-slate-100" onClick={() => eliminar(d)}>
-                        <Trash2 className="w-4 h-4 text-red-600" />
+                      <button
+                        type="button"
+                        className="p-1.5 rounded-lg hover:bg-red-50 text-red-600"
+                        onClick={() => setDispositivoAEliminar(d)}
+                        title="Eliminar dispositivo"
+                        aria-label={`Eliminar dispositivo ${d.id} ${d.nombre}`}
+                      >
+                        <Trash2 className="w-4 h-4" />
                       </button>
                     </td>
                   </tr>
@@ -383,6 +412,23 @@ export default function Dispositivos() {
           </div>
         </form>
       </Modal>
+
+      <ConfirmDeleteModal
+        open={Boolean(dispositivoAEliminar)}
+        onClose={() => setDispositivoAEliminar(null)}
+        onConfirm={confirmarEliminarDispositivo}
+        loading={eliminando}
+        title="Eliminar dispositivo"
+        itemTitle={
+          dispositivoAEliminar
+            ? `${dispositivoAEliminar.id} — ${dispositivoAEliminar.nombre}`
+            : ""
+        }
+        description="Esta acción no se puede deshacer. El dispositivo dejará de estar registrado y no podrá usarse para marcaje."
+        secondaryNote="Los registros históricos de asistencia y las obras asociadas no se eliminarán del sistema."
+        confirmLabel="Eliminar dispositivo"
+        loadingLabel="Eliminando..."
+      />
     </>
   );
 }

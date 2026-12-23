@@ -22,5 +22,5 @@ export function importarExcel(archivo) {
 }
 
 export function eliminarObra(id) {
-  return api.delete(`/obras/${id}`);
+  return api.delete(`/obras/${encodeURIComponent(Number(id))}`);
 }

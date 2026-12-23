@@ -588,7 +588,10 @@ const eliminar = async (req, res) => {
   }
 
   const empresaId = req.usuario.empresa_id;
-  const obraId = req.params.id;
+  const obraId = Number(req.params.id);
+  if (!Number.isInteger(obraId) || obraId <= 0) {
+    return error(res, 'ID de obra inválido.', 400);
+  }
   let conn;
 
   try {
