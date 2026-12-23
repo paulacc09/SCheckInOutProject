@@ -378,6 +378,18 @@ const obtener = async (req, res) => {
   }
 };
 
+const obtenerNombreEmpresa = async (empresaId, executor = db) => {
+  try {
+    const [rows] = await executor.query(
+      'SELECT nombre FROM empresas WHERE id = ? LIMIT 1',
+      [empresaId]
+    );
+    return rows?.[0]?.nombre || '';
+  } catch {
+    return '';
+  }
+};
+
 const crear = async (req, res) => {
   const {
     nombre,
@@ -453,7 +465,7 @@ const crear = async (req, res) => {
     const estadoFinal = retirado ? 'inactivo' : 'activo';
 
     let usuarioId = null;
-    let passwordTemporalParaCorreo = null;
+    let passwordTemporalNuevaCuenta = null;
 
     if (ROLES_PLATAFORMA.includes(rolFinal)) {
       const [existeEmail] = await conn.query(
@@ -467,7 +479,7 @@ const crear = async (req, res) => {
 
       const pwdLimpia = password ? String(password).trim() : '';
       const rawPwd = pwdLimpia || crypto.randomBytes(6).toString('hex');
-      if (!pwdLimpia) passwordTemporalParaCorreo = rawPwd;
+      passwordTemporalNuevaCuenta = rawPwd;
       const passwordHash = await bcrypt.hash(rawPwd, 10);
 
       const [userRes] = await conn.query(
@@ -525,13 +537,17 @@ const crear = async (req, res) => {
     });
     await conn.commit();
 
-    if (passwordTemporalParaCorreo && emailSanitized && !retirado) {
-      enviarCorreoBienvenida({
+    let mailRes = null;
+    if (passwordTemporalNuevaCuenta && emailSanitized && !retirado) {
+      const empresaNombre = await obtenerNombreEmpresa(req.usuario.empresa_id);
+      mailRes = await enviarCorreoBienvenida({
         email: emailSanitized,
         nombre: nombreNormalizado,
         apellido: apellidoNormalizado,
-        passwordTemporal: passwordTemporalParaCorreo
-      }).catch(console.error);
+        empresaNombre,
+        rol: rolFinal,
+        passwordTemporal: passwordTemporalNuevaCuenta
+      });
     }
 
     if (
@@ -544,14 +560,24 @@ const crear = async (req, res) => {
       }).catch((sstErr) => console.error('⚠️ Error evaluando vencimientos SST:', sstErr.message));
     }
 
-    return success(res, {
+    const respuestaCrear = {
       id: result.insertId,
       usuario_id: usuarioId,
       rol_sistema: rolFinal,
       estado: estadoFinal,
       estado_laboral: retirado ? 'retirado' : estadoFinal,
       es_retirado: retirado
-    }, 201);
+    };
+    if (mailRes) {
+      respuestaCrear.email = emailSanitized;
+      respuestaCrear.nombre = nombreNormalizado;
+      respuestaCrear.apellido = apellidoNormalizado;
+      respuestaCrear.email_enviado = Boolean(mailRes.enviado);
+      respuestaCrear.email_error = mailRes.enviado ? null : (mailRes.error || 'No se pudo enviar el correo.');
+      respuestaCrear.password_temporal = passwordTemporalNuevaCuenta;
+    }
+
+    return success(res, respuestaCrear, 201);
   } catch (err) {
     await conn.rollback();
     if (err.code === 'ER_DUP_ENTRY') return error(res, 'La cédula ya está registrada');
@@ -736,7 +762,7 @@ const actualizar = async (req, res) => {
           return error(res, 'El email ya está registrado en usuarios', 400);
         }
         const rawPwd = pwdLimpia || crypto.randomBytes(6).toString('hex');
-        if (!pwdLimpia) passwordTemporalParaCorreo = rawPwd;
+        passwordTemporalParaCorreo = rawPwd;
         const passwordHash = await bcrypt.hash(rawPwd, 10);
         const [userRes] = await conn.query(
           `INSERT INTO usuarios (empresa_id, nombre, apellido, email, password_hash, rol, obra_id, cedula, tipo_documento, telefono, estado)
@@ -821,13 +847,17 @@ const actualizar = async (req, res) => {
     });
     await conn.commit();
 
-    if (passwordTemporalParaCorreo && emailSanitized) {
-      enviarCorreoBienvenida({
+    let mailRes = null;
+    if (passwordTemporalParaCorreo && emailSanitized && !retirado) {
+      const empresaNombre = await obtenerNombreEmpresa(req.usuario.empresa_id);
+      mailRes = await enviarCorreoBienvenida({
         email: emailSanitized,
         nombre: nombreNormalizado,
         apellido: apellidoNormalizado,
+        empresaNombre,
+        rol: rolFinal,
         passwordTemporal: passwordTemporalParaCorreo
-      }).catch(console.error);
+      });
     }
 
     if (
@@ -862,7 +892,18 @@ const actualizar = async (req, res) => {
       console.error(notifErr);
     }
 
-    return success(res, { mensaje: 'Actualizado correctamente' });
+    const respuestaActualizar = { mensaje: 'Actualizado correctamente' };
+    if (mailRes) {
+      respuestaActualizar.email = emailSanitized;
+      respuestaActualizar.nombre = nombreNormalizado;
+      respuestaActualizar.apellido = apellidoNormalizado;
+      respuestaActualizar.rol_sistema = rolFinal;
+      respuestaActualizar.email_enviado = Boolean(mailRes.enviado);
+      respuestaActualizar.email_error = mailRes.enviado ? null : (mailRes.error || 'No se pudo enviar el correo.');
+      respuestaActualizar.password_temporal = passwordTemporalParaCorreo;
+    }
+
+    return success(res, respuestaActualizar);
   } catch (err) {
     await conn.rollback();
     return error(res, err.message, 500);

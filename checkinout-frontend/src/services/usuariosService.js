@@ -24,3 +24,7 @@ export function importarExcel(archivo) {
 export function eliminarUsuario(id) {
   return api.delete(`/usuarios/${encodeURIComponent(Number(id))}`);
 }
+
+export function reenviarCredenciales(id) {
+  return api.post(`/usuarios/${encodeURIComponent(Number(id))}/reenviar-credenciales`);
+}

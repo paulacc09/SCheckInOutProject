@@ -4,6 +4,7 @@ import api from "../../api/axios";
 import TopBar from "../../components/TopBar";
 import Modal from "../../components/Modal";
 import ConfirmDeleteModal from "../../components/ConfirmDeleteModal";
+import CredencialesModal from "../../components/CredencialesModal";
 import FlashBanner from "../../components/FlashBanner";
 import EmptyState from "../../components/EmptyState";
 import CamaraFacial from "../../components/CamaraFacial";
@@ -119,6 +120,7 @@ export default function Personal() {
   const [flash, setFlash] = useState(null);
   const [trabajadorAEliminar, setTrabajadorAEliminar] = useState(null);
   const [eliminando, setEliminando] = useState(false);
+  const [credencialesModal, setCredencialesModal] = useState(null);
 
   const maxFechaNacimiento = useMemo(() => {
     const d = new Date();
@@ -315,18 +317,26 @@ export default function Personal() {
           ...normalizedPayload,
           estado: (form.estado || "activo").toLowerCase(),
         };
-        await api.put(`/trabajadores/${editing.id}`, updatePayload);
+        const { data: resp } = await api.put(`/trabajadores/${editing.id}`, updatePayload);
+        const resData = resp?.data ?? resp;
         setOpenModal(false);
         await cargar();
+        if (resData?.password_temporal) {
+          setCredencialesModal({ ...resData, es_reenvio: false });
+        }
       } else {
         const { data: resp } = await api.post("/trabajadores", normalizedPayload);
-        const nuevoId = resp.data?.id || resp.id;
+        const resData = resp?.data ?? resp;
+        const nuevoId = resData?.id || resp.id;
         setOpenModal(false);
         if (BIOMETRIA_HABILITADA) {
           setTrabajadorNuevoId(nuevoId);
           setMostrarBiometrico(true);
         }
         await cargar();
+        if (resData?.password_temporal) {
+          setCredencialesModal({ ...resData, es_reenvio: false });
+        }
         setSaving(false);
         return;
       }
@@ -1168,6 +1178,12 @@ export default function Personal() {
         secondaryNote="Las obras y los demás trabajadores de la empresa no se verán afectados."
         confirmLabel="Eliminar trabajador"
         loadingLabel="Eliminando..."
+      />
+
+      <CredencialesModal
+        open={Boolean(credencialesModal)}
+        onClose={() => setCredencialesModal(null)}
+        datos={credencialesModal}
       />
 
       {BIOMETRIA_HABILITADA && mostrarBiometrico && (

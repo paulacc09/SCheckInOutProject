@@ -5,6 +5,7 @@ const {
   crear,
   actualizar,
   eliminar,
+  reenviarCredenciales,
   descargarPlantilla,
   exportarExcel,
   importarExcel
@@ -41,6 +42,7 @@ router.get('/plantilla', descargarPlantilla);
 router.get('/exportar', exportarExcel);
 router.post('/importar', manejarUploadExcel, importarExcel);
 router.post('/', crear);
+router.post('/:id/reenviar-credenciales', reenviarCredenciales);
 router.put('/:id', actualizar);
 router.delete('/:id', eliminar);
 

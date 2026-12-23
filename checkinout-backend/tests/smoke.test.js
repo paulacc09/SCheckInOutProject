@@ -45,6 +45,7 @@ const {
   filtrarDestinatariosSST,
   verificarVencimientosSST
 } = require('../src/services/vencimientosSst.service');
+const { sendMail } = require('../src/utils/mailer');
 
 let server;
 let baseUrl;
@@ -1775,6 +1776,179 @@ describe('SCheckInOut Backend Smoke Tests', () => {
       );
     } finally {
       db.query = origQuery;
+    }
+  });
+
+  test('mailer.js maneja modo sin configuración sin lanzar error, Resend HTTPS y fallo SMTP controlado', async () => {
+    // 1. Sin configuración: devuelve enviado=false sin lanzar excepción
+    const resNone = await sendMail(
+      { to: 'sst@empresa.com', subject: 'Prueba', html: '<p>Hola</p>' },
+      { env: {} }
+    );
+    assert.equal(resNone.enviado, false);
+    assert.equal(resNone.proveedor, 'ninguno');
+    assert.match(resNone.error, /no configurado/i);
+
+    // 2. Prioridad 1: Resend HTTPS arma el payload correcto y no falla
+    let capturedUrl = '';
+    let capturedOpts = null;
+    const resResend = await sendMail(
+      { to: 'sst@empresa.com', subject: 'Bienvenida', html: '<p>Clave <b>abc12345</b></p>' },
+      {
+        env: { RESEND_API_KEY: 're_test_key_123', EMAIL_FROM: 'CheckInOut <no-reply@empresa.com>' },
+        fetchImpl: async (url, opts) => {
+          capturedUrl = url;
+          capturedOpts = opts;
+          return { ok: true, status: 200, async json() { return { id: 'email_123' }; } };
+        }
+      }
+    );
+    assert.equal(resResend.enviado, true);
+    assert.equal(resResend.proveedor, 'resend');
+    assert.equal(resResend.error, null);
+    assert.equal(capturedUrl, 'https://api.resend.com/emails');
+    assert.equal(capturedOpts.headers.Authorization, 'Bearer re_test_key_123');
+    const resendBody = JSON.parse(capturedOpts.body);
+    assert.equal(resendBody.from, 'CheckInOut <no-reply@empresa.com>');
+    assert.deepEqual(resendBody.to, ['sst@empresa.com']);
+    assert.ok(resendBody.text.includes('Clave abc12345'));
+
+    // 3. Modo SMTP: timeouts cortos y manejo controlado de error
+    let capturedSmtpCfg = null;
+    const resSmtpErr = await sendMail(
+      { to: 'enc@empresa.com', subject: 'Bienvenida', html: '<p>Hola</p>' },
+      {
+        env: {
+          SMTP_HOST: 'smtp.gmail.com',
+          SMTP_PORT: '587',
+          SMTP_USER: 'demo@gmail.com',
+          SMTP_PASS: 'app-password-demo',
+          EMAIL_FROM: 'demo@gmail.com'
+        },
+        createTransport: (cfg) => {
+          capturedSmtpCfg = cfg;
+          return {
+            async sendMail() {
+              throw new Error('Connection timeout');
+            }
+          };
+        }
+      }
+    );
+    assert.equal(resSmtpErr.enviado, false);
+    assert.equal(resSmtpErr.proveedor, 'smtp');
+    assert.match(resSmtpErr.error, /Connection timeout/);
+    assert.equal(capturedSmtpCfg.connectionTimeout, 8000);
+    assert.equal(capturedSmtpCfg.greetingTimeout, 8000);
+    assert.equal(capturedSmtpCfg.socketTimeout, 10000);
+  });
+
+  test('POST /api/usuarios y POST /api/usuarios/:id/reenviar-credenciales restringen a admin y devuelven email_enviado, email_error y password_temporal sin password_hash', async () => {
+    const sstToken = jwt.sign(
+      { id: 3, rol: 'inspector_sst', empresa_id: 1, email: 'sst@test.com' },
+      process.env.JWT_SECRET,
+      { expiresIn: '1h' }
+    );
+    const forbCreate = await fetch(`${baseUrl}/api/usuarios`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sstToken}` },
+      body: JSON.stringify({ nombre: 'Ana', apellido: 'Lopez', email: 'ana@test.com', rol: 'encargado' })
+    });
+    assert.equal(forbCreate.status, 403);
+
+    const forbResend = await fetch(`${baseUrl}/api/usuarios/20/reenviar-credenciales`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${sstToken}` }
+    });
+    assert.equal(forbResend.status, 403);
+
+    const adminToken = jwt.sign(
+      { id: 1, rol: 'administrador', empresa_id: 1, email: 'admin@test.com' },
+      process.env.JWT_SECRET,
+      { expiresIn: '1h' }
+    );
+
+    // Impide reenviar sobre la propia cuenta del admin
+    const selfResend = await fetch(`${baseUrl}/api/usuarios/1/reenviar-credenciales`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    assert.equal(selfResend.status, 400);
+
+    // Backup de env de correo para que en el smoke test no salga tráfico externo
+    const savedEnv = {
+      RESEND_API_KEY: process.env.RESEND_API_KEY,
+      BREVO_API_KEY: process.env.BREVO_API_KEY,
+      SMTP_HOST: process.env.SMTP_HOST,
+      SMTP_USER: process.env.SMTP_USER,
+      SMTP_PASS: process.env.SMTP_PASS,
+      EMAIL_USER: process.env.EMAIL_USER,
+      EMAIL_PASS: process.env.EMAIL_PASS,
+      MAIL_USER: process.env.MAIL_USER,
+      MAIL_PASS: process.env.MAIL_PASS
+    };
+    for (const k of Object.keys(savedEnv)) delete process.env[k];
+
+    const db = require('../src/config/db');
+    const origQuery = db.query.bind(db);
+    db.query = async (sql) => {
+      const s = String(sql);
+      if (s.includes('SELECT id FROM usuarios WHERE email')) return [[]];
+      if (s.includes('INSERT INTO usuarios')) return [{ insertId: 44 }];
+      if (s.includes('SELECT id FROM trabajadores')) return [[]];
+      if (s.includes('INSERT INTO trabajadores')) return [{ insertId: 55 }];
+      if (s.includes('SELECT nombre FROM empresas')) return [[{ nombre: 'Constructora Valto' }]];
+      if (s.includes('SELECT id, nombre, apellido, email, rol, estado')) {
+        return [[{
+          id: 44,
+          nombre: 'Ana',
+          apellido: 'Lopez',
+          email: 'ana@test.com',
+          rol: 'inspector_sst',
+          estado: 'activo'
+        }]];
+      }
+      return [{ affectedRows: 1 }];
+    };
+
+    try {
+      const createRes = await fetch(`${baseUrl}/api/usuarios`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({
+          nombre: 'ana',
+          apellido: 'lopez',
+          email: 'ANA@Test.com',
+          rol: 'inspector_sst'
+        })
+      });
+      assert.equal(createRes.status, 201);
+      const createBody = await createRes.json();
+      assert.equal(createBody.ok, true);
+      assert.equal(createBody.data.email, 'ana@test.com');
+      assert.equal(createBody.data.email_enviado, false);
+      assert.match(createBody.data.email_error, /no configurado/i);
+      assert.equal(typeof createBody.data.password_temporal, 'string');
+      assert.ok(createBody.data.password_temporal.length >= 8);
+      assert.equal('password_hash' in createBody.data, false);
+
+      const resendRes = await fetch(`${baseUrl}/api/usuarios/44/reenviar-credenciales`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${adminToken}` }
+      });
+      assert.equal(resendRes.status, 200);
+      const resendBody = await resendRes.json();
+      assert.equal(resendBody.ok, true);
+      assert.equal(resendBody.data.email, 'ana@test.com');
+      assert.equal(resendBody.data.email_enviado, false);
+      assert.equal(typeof resendBody.data.password_temporal, 'string');
+      assert.ok(resendBody.data.password_temporal.length >= 8);
+      assert.equal('password_hash' in resendBody.data, false);
+    } finally {
+      db.query = origQuery;
+      for (const [k, v] of Object.entries(savedEnv)) {
+        if (v !== undefined) process.env[k] = v;
+      }
     }
   });
 });

@@ -51,13 +51,31 @@ const listar = async (req, res) => {
   }
 };
 
+const obtenerNombreEmpresa = async (empresaId, executor = db) => {
+  try {
+    const [rows] = await executor.query(
+      'SELECT nombre FROM empresas WHERE id = ? LIMIT 1',
+      [empresaId]
+    );
+    return rows?.[0]?.nombre || '';
+  } catch {
+    return '';
+  }
+};
+
 const crear = async (req, res) => {
+  if (req.usuario?.rol !== 'administrador') {
+    return error(res, 'Solo el administrador puede crear usuarios.', 403);
+  }
   const { nombre, apellido, email, rol, obra_id, cedula, tipo_documento, telefono } = req.body;
   const nombreNorm = normalizarTitleCase(nombre);
   const apellidoNorm = normalizarTitleCase(apellido);
   const emailNorm = normalizarEmail(email);
   if (!nombreNorm || !apellidoNorm || !emailNorm || !rol) {
     return error(res, 'nombre, apellido, email y rol son obligatorios', 400);
+  }
+  if (!ROLES_PLATAFORMA.includes(rol)) {
+    return error(res, 'El rol debe ser administrador, inspector_sst o encargado', 400);
   }
   try {
     const [existe] = await db.query('SELECT id FROM usuarios WHERE email = ? LIMIT 1', [emailNorm]);
@@ -66,7 +84,12 @@ const crear = async (req, res) => {
     }
 
     const empresaId = req.usuario.empresa_id;
-    let obraIdSanitized = obra_id != null && String(obra_id).trim() !== '' ? obra_id : null;
+    let obraIdSanitized =
+      rol === 'administrador'
+        ? null
+        : obra_id != null && String(obra_id).trim() !== ''
+          ? obra_id
+          : null;
     if (obraIdSanitized != null) {
       const [obras] = await db.query(
         'SELECT id FROM obras WHERE id = ? AND empresa_id = ? LIMIT 1',
@@ -103,8 +126,100 @@ const crear = async (req, res) => {
       );
     }
 
-    enviarCorreoBienvenida({ email: emailNorm, nombre: nombreNorm, apellido: apellidoNorm, passwordTemporal }).catch(console.error);
-    return success(res, { id: result.insertId }, 201);
+    const empresaNombre = await obtenerNombreEmpresa(empresaId);
+    const mailRes = await enviarCorreoBienvenida({
+      email: emailNorm,
+      nombre: nombreNorm,
+      apellido: apellidoNorm,
+      empresaNombre,
+      rol,
+      passwordTemporal
+    });
+
+    return success(res, {
+      id: result.insertId,
+      nombre: nombreNorm,
+      apellido: apellidoNorm,
+      email: emailNorm,
+      rol,
+      obra_id: obraIdSanitized,
+      estado: 'activo',
+      cedula: cedula || null,
+      tipo_documento: tipo_documento || 'CC',
+      telefono: telefono || null,
+      email_enviado: Boolean(mailRes?.enviado),
+      email_error: mailRes?.enviado ? null : (mailRes?.error || 'No se pudo enviar el correo.'),
+      password_temporal: passwordTemporal
+    }, 201);
+  } catch (err) {
+    return error(res, err.message, 500);
+  }
+};
+
+const reenviarCredenciales = async (req, res) => {
+  if (req.usuario?.rol !== 'administrador') {
+    return error(res, 'Solo el administrador puede reenviar credenciales.', 403);
+  }
+  const empresaId = req.usuario.empresa_id;
+  const userId = Number(req.params.id);
+  if (!Number.isInteger(userId) || userId <= 0) {
+    return error(res, 'ID de usuario inválido.', 400);
+  }
+  if (Number(userId) === Number(req.usuario.id)) {
+    return error(
+      res,
+      'No puedes reenviar credenciales sobre tu propia cuenta; cambia tu contraseña desde tu perfil.',
+      400
+    );
+  }
+
+  try {
+    const [rows] = await db.query(
+      `SELECT id, nombre, apellido, email, rol, estado
+       FROM usuarios
+       WHERE id = ? AND empresa_id = ?
+       LIMIT 1`,
+      [userId, empresaId]
+    );
+    if (!rows.length) {
+      return error(res, 'Usuario no encontrado', 404);
+    }
+
+    const user = rows[0];
+    if (user.estado !== 'activo') {
+      return error(res, 'El usuario está inactivo; actívalo antes de reenviar credenciales.', 400);
+    }
+
+    const passwordTemporal = crypto.randomBytes(6).toString('hex');
+    const passwordHash = await bcrypt.hash(passwordTemporal, 10);
+
+    await db.query(
+      `UPDATE usuarios
+       SET password_hash = ?, intentos_fallidos = 0
+       WHERE id = ? AND empresa_id = ?`,
+      [passwordHash, userId, empresaId]
+    );
+
+    const empresaNombre = await obtenerNombreEmpresa(empresaId);
+    const mailRes = await enviarCorreoBienvenida({
+      email: user.email,
+      nombre: user.nombre,
+      apellido: user.apellido,
+      empresaNombre,
+      rol: user.rol,
+      passwordTemporal
+    });
+
+    return success(res, {
+      id: user.id,
+      nombre: user.nombre,
+      apellido: user.apellido,
+      email: user.email,
+      rol: user.rol,
+      email_enviado: Boolean(mailRes?.enviado),
+      email_error: mailRes?.enviado ? null : (mailRes?.error || 'No se pudo enviar el correo.'),
+      password_temporal: passwordTemporal
+    });
   } catch (err) {
     return error(res, err.message, 500);
   }
@@ -549,11 +664,12 @@ const importarExcel = async (req, res) => {
         importados++;
         emailsExistentes.add(emailNorm);
         if (cedulaLimpia) cedulasExistentes.add(cedulaLimpia);
-        if (debeEnviarCorreo) {
+        if (debeEnviarCorreo && estadoFinal === 'activo') {
           correosPendientes.push({
             email: emailNorm,
             nombre: nombreNorm,
             apellido: apellidoNorm,
+            rol: rolFinal,
             passwordTemporal: rawPwd
           });
         }
@@ -570,8 +686,13 @@ const importarExcel = async (req, res) => {
       }
     }
 
+    const empresaNombre = correosPendientes.length ? await obtenerNombreEmpresa(empresaId, conn) : '';
+    let emailsEnviados = 0;
+    let emailsFallidos = 0;
     for (const mail of correosPendientes) {
-      enviarCorreoBienvenida(mail).catch(console.error);
+      const rMail = await enviarCorreoBienvenida({ ...mail, empresaNombre });
+      if (rMail?.enviado) emailsEnviados++;
+      else emailsFallidos++;
     }
 
     return success(res, {
@@ -579,6 +700,8 @@ const importarExcel = async (req, res) => {
       importados,
       creados: importados,
       fallidos: errores.length,
+      emails_enviados: emailsEnviados,
+      emails_fallidos: emailsFallidos,
       errores
     });
   } catch (err) {
@@ -593,6 +716,7 @@ module.exports = {
   crear,
   actualizar,
   eliminar,
+  reenviarCredenciales,
   descargarPlantilla,
   exportarExcel,
   importarExcel

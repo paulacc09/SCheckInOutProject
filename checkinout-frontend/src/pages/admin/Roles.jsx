@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertCircle, Download, FileSpreadsheet, Loader2, Pencil, Plus, Search, Trash2, Upload } from "lucide-react";
+import { AlertCircle, Download, FileSpreadsheet, KeyRound, Loader2, Pencil, Plus, Search, Trash2, Upload } from "lucide-react";
 import api from "../../api/axios";
 import TopBar from "../../components/TopBar";
 import Modal from "../../components/Modal";
 import ConfirmDeleteModal from "../../components/ConfirmDeleteModal";
+import CredencialesModal from "../../components/CredencialesModal";
 import PaginationBar from "../../components/PaginationBar";
 import FlashBanner from "../../components/FlashBanner";
 import SortTh from "../../components/SortTh";
@@ -14,6 +15,7 @@ import {
   exportarExcel,
   importarExcel,
   eliminarUsuario,
+  reenviarCredenciales,
   extraerMensajeErrorBlob,
   extraerNombreArchivo,
   fechaHoyIso,
@@ -70,6 +72,9 @@ export default function Roles() {
   const [importResultado, setImportResultado] = useState(null);
   const [usuarioAEliminar, setUsuarioAEliminar] = useState(null);
   const [eliminando, setEliminando] = useState(false);
+  const [usuarioAReenviar, setUsuarioAReenviar] = useState(null);
+  const [reenviando, setReenviando] = useState(false);
+  const [credencialesModal, setCredencialesModal] = useState(null);
 
   const cargar = useCallback(async () => {
     setLoading(true);
@@ -172,7 +177,7 @@ export default function Roles() {
       form.rol === "administrador" ? null : form.obra_id ? Number(form.obra_id) : null;
     try {
       if (!editingId) {
-        await api.post("/usuarios", {
+        const { data: resp } = await api.post("/usuarios", {
           nombre: normalizarTitleCase(form.nombre),
           apellido: normalizarTitleCase(form.apellido),
           email: normalizarEmail(form.email),
@@ -182,7 +187,18 @@ export default function Roles() {
           rol: form.rol,
           obra_id: obraPayload,
         });
-        setFlash({ type: "ok", message: "Usuario creado" });
+        const creado = resp?.data ?? resp;
+        setModalOpen(false);
+        await cargar();
+        if (creado?.password_temporal || creado?.email_enviado !== undefined) {
+          setCredencialesModal({
+            ...creado,
+            es_reenvio: false,
+          });
+        } else {
+          setFlash({ type: "ok", message: "Usuario creado" });
+        }
+        return;
       } else {
         const body = {
           nombre: normalizarTitleCase(form.nombre),
@@ -244,6 +260,39 @@ export default function Roles() {
       });
     } finally {
       setEliminando(false);
+    }
+  };
+
+  const confirmarReenviarCredenciales = async () => {
+    if (!usuarioAReenviar) return;
+    setReenviando(true);
+    setFlash(null);
+    try {
+      const { data } = await reenviarCredenciales(usuarioAReenviar.id);
+      if (data?.ok === false) {
+        setFlash({
+          type: "error",
+          message: data.message || data.mensaje || "No se pudieron reenviar las credenciales",
+        });
+        return;
+      }
+      const res = data?.data ?? data;
+      setUsuarioAReenviar(null);
+      setCredencialesModal({
+        ...res,
+        es_reenvio: true,
+      });
+    } catch (err) {
+      setFlash({
+        type: "error",
+        message:
+          err.response?.data?.message ||
+          err.response?.data?.mensaje ||
+          err.message ||
+          "No se pudieron reenviar las credenciales",
+      });
+    } finally {
+      setReenviando(false);
     }
   };
 
@@ -467,7 +516,7 @@ export default function Roles() {
                           {r.estado ?? "—"}
                         </span>
                       </td>
-                      <td className="flex gap-2">
+                      <td className="flex gap-1">
                         <button
                           type="button"
                           className="p-1.5 rounded-lg hover:bg-slate-100"
@@ -475,6 +524,15 @@ export default function Roles() {
                           title="Editar"
                         >
                           <Pencil className="w-4 h-4 text-slate-600" />
+                        </button>
+                        <button
+                          type="button"
+                          className="p-1.5 rounded-lg hover:bg-blue-50 text-blue-700"
+                          onClick={() => setUsuarioAReenviar(r)}
+                          title="Reenviar clave temporal"
+                          aria-label={`Reenviar clave temporal a ${r.nombre ?? ""} ${r.apellido ?? ""}`}
+                        >
+                          <KeyRound className="w-4 h-4" />
                         </button>
                         <button
                           type="button"
@@ -707,6 +765,17 @@ export default function Roles() {
                 </div>
               </div>
 
+              {(importResultado.emails_enviados > 0 || importResultado.emails_fallidos > 0) && (
+                <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700 flex flex-wrap gap-4">
+                  <span>
+                    Correos enviados: <strong className="text-emerald-700">{importResultado.emails_enviados ?? 0}</strong>
+                  </span>
+                  <span>
+                    Correos fallidos: <strong className="text-amber-700">{importResultado.emails_fallidos ?? 0}</strong>
+                  </span>
+                </div>
+              )}
+
               {Array.isArray(importResultado.errores) && importResultado.errores.length > 0 && (
                 <div className="max-h-56 overflow-y-auto border border-slate-200 rounded-lg">
                   <table className="table text-xs">
@@ -753,6 +822,61 @@ export default function Roles() {
         }
         confirmLabel="Eliminar usuario"
         loadingLabel="Eliminando..."
+      />
+
+      <Modal
+        open={Boolean(usuarioAReenviar)}
+        onClose={() => {
+          if (!reenviando) setUsuarioAReenviar(null);
+        }}
+        title="Reenviar clave temporal"
+        size="sm"
+        footer={
+          <>
+            <button
+              type="button"
+              className="btn btn-outline"
+              disabled={reenviando}
+              onClick={() => setUsuarioAReenviar(null)}
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={reenviando}
+              onClick={confirmarReenviarCredenciales}
+            >
+              {reenviando && <Loader2 className="w-4 h-4 animate-spin" />}
+              {reenviando ? "Enviando..." : "Generar y reenviar"}
+            </button>
+          </>
+        }
+      >
+        {usuarioAReenviar && (
+          <div className="space-y-3 text-sm text-slate-700">
+            <div className="rounded-lg border border-blue-200 bg-blue-50 p-3 flex items-start gap-2.5 text-blue-900">
+              <KeyRound className="w-5 h-5 shrink-0 mt-0.5 text-blue-600" />
+              <div className="min-w-0">
+                <p className="font-semibold break-words">
+                  {`${usuarioAReenviar.nombre || ""} ${usuarioAReenviar.apellido || ""}`.trim()} — {usuarioAReenviar.email}
+                </p>
+                <p className="text-xs mt-1 text-blue-800">
+                  Se generará una nueva clave temporal (reemplazando la anterior) y se intentará enviar al correo registrado.
+                </p>
+              </div>
+            </div>
+            <p className="text-xs text-slate-600">
+              Si el envío de correo falla, podrás copiar la clave temporal directamente en pantalla para entregarla al usuario.
+            </p>
+          </div>
+        )}
+      </Modal>
+
+      <CredencialesModal
+        open={Boolean(credencialesModal)}
+        onClose={() => setCredencialesModal(null)}
+        datos={credencialesModal}
       />
     </>
   );
