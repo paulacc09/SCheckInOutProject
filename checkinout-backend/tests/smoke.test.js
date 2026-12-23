@@ -14,6 +14,7 @@ const ExcelJS = require('exceljs');
 const {
   PLANTILLA_COLUMNAS,
   construirPlantillaWorkbook,
+  generarExcelTrabajadores,
   parsearYValidarPlantilla
 } = require('../src/utils/trabajadoresExcel');
 
@@ -473,6 +474,154 @@ describe('SCheckInOut Backend Smoke Tests', () => {
       assert.equal(body.ok, true);
       assert.equal(body.data.trabajadoresActivos, 357);
       assert.equal(capturedTrabSql.includes('JOIN asignaciones'), false);
+    } finally {
+      db.query = origQuery;
+    }
+  });
+
+  test('generarExcelTrabajadores y GET /api/trabajadores/exportar generan .xlsx con 15 columnas oficiales y manejan lista vacía', async () => {
+    const trabajadoresMock = [
+      {
+        nombre: 'Laura',
+        apellido: 'Martinez',
+        tipo_documento: 'CC',
+        cedula: '1030405060',
+        fecha_nacimiento: new Date('1991-08-22T00:00:00.000Z'),
+        fecha_ingreso: new Date('2024-03-10T00:00:00.000Z'),
+        fecha_retiro: null,
+        sexo: 'F',
+        telefono: '3105551234',
+        email: 'laura@empresa.com',
+        contacto_emergencia_nombre: 'Carlos Martinez',
+        contacto_emergencia_celular: '3115559876',
+        rol_sistema: 'inspector_sst',
+        subcargo: 'Inspectora SST',
+        obra_nombre: 'Torre Norte',
+        password_hash: '$2a$10$secretoNoExportable',
+        descriptor_facial: '[0.1, 0.2, 0.3]'
+      },
+      {
+        nombre: 'Pedro',
+        apellido: 'Gomez',
+        tipo_documento: 'CE',
+        cedula: '90807060',
+        fecha_nacimiento: '1988-11-05',
+        fecha_ingreso: '2023-01-15',
+        fecha_retiro: '2025-06-30',
+        sexo: 'M',
+        telefono: null,
+        email: null,
+        contacto_emergencia_nombre: null,
+        contacto_emergencia_celular: null,
+        rol_sistema: 'trabajador',
+        subcargo: 'Oficial',
+        obra_nombre: null
+      }
+    ];
+
+    // 1. Validación directa del helper con datos reales y campos sensibles filtrados
+    const wbDatos = await generarExcelTrabajadores(trabajadoresMock);
+    const bufDatos = await wbDatos.xlsx.writeBuffer();
+    const parsedDatos = await parsearYValidarPlantilla(bufDatos);
+    assert.equal(parsedDatos.ok, true);
+    assert.equal(parsedDatos.filas.length, 2);
+    assert.equal(parsedDatos.filas[0].nombre, 'Laura');
+    assert.equal(parsedDatos.filas[0].fecha_nacimiento, '1991-08-22');
+    assert.equal(parsedDatos.filas[0].fecha_ingreso, '2024-03-10');
+    assert.equal(parsedDatos.filas[0].fecha_retiro, '');
+    assert.equal(parsedDatos.filas[0].rol, 'inspector_sst');
+    assert.equal(parsedDatos.filas[0].cargo, 'Inspectora SST');
+    assert.equal(parsedDatos.filas[0].obra, 'Torre Norte');
+    assert.equal(parsedDatos.filas[1].fecha_retiro, '2025-06-30');
+    assert.equal(parsedDatos.filas[1].obra, '');
+
+    const checkWb = new ExcelJS.Workbook();
+    await checkWb.xlsx.load(bufDatos);
+    const checkSheet = checkWb.getWorksheet('Trabajadores');
+    assert.ok(checkSheet);
+    assert.equal(checkSheet.views?.[0]?.state, 'frozen');
+    assert.equal(checkSheet.views?.[0]?.ySplit, 1);
+    assert.ok(checkSheet.autoFilter);
+    const headersDatos = [];
+    for (let i = 1; i <= PLANTILLA_COLUMNAS.length; i++) {
+      headersDatos.push(String(checkSheet.getRow(1).getCell(i).value || ''));
+    }
+    assert.deepEqual(headersDatos, PLANTILLA_COLUMNAS);
+    let textoCompleto = '';
+    checkSheet.eachRow((row) => {
+      row.eachCell((cell) => {
+        textoCompleto += ` ${cell.value}`;
+      });
+    });
+    assert.equal(textoCompleto.includes('secretoNoExportable'), false);
+    assert.equal(textoCompleto.includes('[0.1, 0.2, 0.3]'), false);
+
+    // 2. Caso lista vacía: debe producir .xlsx válido con los 15 encabezados
+    const wbVacio = await generarExcelTrabajadores([]);
+    const bufVacio = await wbVacio.xlsx.writeBuffer();
+    const emptyCheckWb = new ExcelJS.Workbook();
+    await emptyCheckWb.xlsx.load(bufVacio);
+    const emptySheet = emptyCheckWb.getWorksheet('Trabajadores');
+    assert.ok(emptySheet);
+    assert.equal(emptySheet.actualRowCount, 1);
+    const headersVacios = [];
+    for (let i = 1; i <= PLANTILLA_COLUMNAS.length; i++) {
+      headersVacios.push(String(emptySheet.getRow(1).getCell(i).value || ''));
+    }
+    assert.deepEqual(headersVacios, PLANTILLA_COLUMNAS);
+
+    // 3. Registro de ruta GET /api/trabajadores/exportar (antes de /:id), auth y CORS
+    const encToken = jwt.sign(
+      { id: 2, rol: 'encargado', empresa_id: 1, email: 'enc@test.com' },
+      process.env.JWT_SECRET,
+      { expiresIn: '1h' }
+    );
+    const forbiddenRes = await fetch(`${baseUrl}/api/trabajadores/exportar`, {
+      headers: { Authorization: `Bearer ${encToken}` }
+    });
+    assert.equal(forbiddenRes.status, 403);
+
+    const db = require('../src/config/db');
+    const origQuery = db.query.bind(db);
+    let queryCount = 0;
+    let capturedSql = '';
+    let capturedParams = [];
+    db.query = async (sql, params) => {
+      queryCount++;
+      capturedSql = String(sql);
+      capturedParams = params;
+      return [trabajadoresMock];
+    };
+    try {
+      const adminToken = jwt.sign(
+        { id: 1, rol: 'administrador', empresa_id: 7, email: 'admin@test.com' },
+        process.env.JWT_SECRET,
+        { expiresIn: '1h' }
+      );
+      const res = await fetch(`${baseUrl}/api/trabajadores/exportar`, {
+        headers: {
+          Authorization: `Bearer ${adminToken}`,
+          Origin: 'http://localhost:5173'
+        }
+      });
+      assert.equal(res.status, 200);
+      assert.equal(queryCount, 1);
+      assert.equal(capturedParams[0], 7);
+      assert.equal(/\bLIMIT\b/i.test(capturedSql), false);
+      assert.match(res.headers.get('content-type') || '', /spreadsheetml\.sheet/);
+      assert.match(
+        res.headers.get('content-disposition') || '',
+        /^attachment; filename="base-datos-personal-\d{4}-\d{2}-\d{2}\.xlsx"$/
+      );
+      assert.match(
+        res.headers.get('access-control-expose-headers') || '',
+        /Content-Disposition/i
+      );
+
+      const arrayBuf = await res.arrayBuffer();
+      const parsedHttp = await parsearYValidarPlantilla(Buffer.from(arrayBuf));
+      assert.equal(parsedHttp.ok, true);
+      assert.equal(parsedHttp.filas.length, 2);
     } finally {
       db.query = origQuery;
     }

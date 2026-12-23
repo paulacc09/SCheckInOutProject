@@ -10,6 +10,7 @@ const {
   guardarDescriptor,
   identificarPorDescriptor,
   descargarPlantilla,
+  exportarExcel,
   importarExcel
 } = require('../controllers/trabajadores.controller');
 const { verificarToken } = require('../utils/middlewares/auth.middleware');
@@ -41,6 +42,7 @@ router.use(verificarToken);
 
 router.get('/', listar);
 router.get('/plantilla', descargarPlantilla);
+router.get('/exportar', exportarExcel);
 router.post('/importar', manejarUploadExcel, importarExcel);
 router.get('/cedula/:cedula', buscarPorCedula);
 router.post('/identificar-rostro', identificarPorDescriptor);

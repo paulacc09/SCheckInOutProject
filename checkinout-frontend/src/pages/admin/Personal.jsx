@@ -10,6 +10,13 @@ import PaginationBar from "../../components/PaginationBar";
 import SortTh from "../../components/SortTh";
 import { useSortable } from "../../hooks/useSortable";
 import { paginate } from "../../services/pagination";
+import {
+  descargarPlantilla,
+  exportarExcel,
+  extraerMensajeErrorBlob,
+  extraerNombreArchivo,
+  fechaHoyIso,
+} from "../../services/trabajadoresService";
 
 const DEFAULT_PAGE_SIZE = 20;
 
@@ -65,6 +72,8 @@ export default function Personal() {
   const [mostrarBiometrico, setMostrarBiometrico] = useState(false);
   const [trabajadorNuevoId, setTrabajadorNuevoId] = useState(null);
   const [descargandoPlantilla, setDescargandoPlantilla] = useState(false);
+  const [exportandoExcel, setExportandoExcel] = useState(false);
+  const [exportError, setExportError] = useState("");
   const [openImportModal, setOpenImportModal] = useState(false);
   const [archivoExcel, setArchivoExcel] = useState(null);
   const [importando, setImportando] = useState(false);
@@ -304,20 +313,56 @@ export default function Personal() {
 
   const descargarPlantillaExcel = async () => {
     setDescargandoPlantilla(true);
+    setExportError("");
+    let url = null;
     try {
-      const response = await api.get("/trabajadores/plantilla", { responseType: "blob" });
-      const url = window.URL.createObjectURL(new Blob([response.data]));
+      const response = await descargarPlantilla();
+      url = window.URL.createObjectURL(new Blob([response.data]));
       const link = document.createElement("a");
       link.href = url;
       link.setAttribute("download", "plantilla_trabajadores.xlsx");
       document.body.appendChild(link);
       link.click();
       link.remove();
-      window.URL.revokeObjectURL(url);
     } catch (err) {
-      alert(err.response?.data?.message || "No se pudo descargar la plantilla Excel");
+      const msg = await extraerMensajeErrorBlob(
+        err,
+        "No se pudo descargar la plantilla Excel"
+      );
+      setExportError(msg);
     } finally {
+      if (url) window.URL.revokeObjectURL(url);
       setDescargandoPlantilla(false);
+    }
+  };
+
+  const exportarBaseDatosExcel = async () => {
+    setExportandoExcel(true);
+    setExportError("");
+    let url = null;
+    try {
+      const response = await exportarExcel();
+      const fallbackNombre = `base-datos-personal-${fechaHoyIso()}.xlsx`;
+      const nombreArchivo = extraerNombreArchivo(response.headers, fallbackNombre);
+      const blob = new Blob([response.data], {
+        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      });
+      url = window.URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.setAttribute("download", nombreArchivo);
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    } catch (err) {
+      const msg = await extraerMensajeErrorBlob(
+        err,
+        "No se pudo exportar la base de datos de personal"
+      );
+      setExportError(msg);
+    } finally {
+      if (url) window.URL.revokeObjectURL(url);
+      setExportandoExcel(false);
     }
   };
 
@@ -420,6 +465,19 @@ export default function Personal() {
             </button>
             <button
               type="button"
+              onClick={exportarBaseDatosExcel}
+              disabled={exportandoExcel}
+              className="btn btn-outline"
+            >
+              {exportandoExcel ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <FileSpreadsheet className="w-4 h-4" />
+              )}
+              {exportandoExcel ? "Exportando..." : "Descargar BD"}
+            </button>
+            <button
+              type="button"
               onClick={abrirImportarExcel}
               className="btn btn-outline"
             >
@@ -454,6 +512,22 @@ export default function Personal() {
             <option value={100}>100 por página</option>
           </select>
         </div>
+
+        {exportError && (
+          <div className="rounded-lg bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-700 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{exportError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setExportError("")}
+              className="text-xs font-medium text-red-700 hover:underline"
+            >
+              Cerrar
+            </button>
+          </div>
+        )}
 
         {!loading && !error && (
           <div className="text-xs text-slate-600 px-1">

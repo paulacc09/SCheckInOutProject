@@ -54,6 +54,13 @@ const INSTRUCCIONES_FILAS = [
   ['obra', 'No', 'Código o nombre exacto de la obra registrada (opcional)', '']
 ];
 
+const HEADER_FONT = { bold: true, color: { argb: 'FFFFFFFF' } };
+const HEADER_FILL = {
+  type: 'pattern',
+  pattern: 'solid',
+  fgColor: { argb: 'FF1E3A6E' }
+};
+
 function normalizarCelda(val) {
   if (val == null) return '';
   if (val instanceof Date && !Number.isNaN(val.getTime())) {
@@ -72,6 +79,58 @@ function normalizarCelda(val) {
   return String(val).trim();
 }
 
+function formatearFechaIso(val) {
+  if (val == null || val === '') return '';
+  if (val instanceof Date) {
+    if (Number.isNaN(val.getTime())) return '';
+    const y = val.getUTCFullYear();
+    const m = String(val.getUTCMonth() + 1).padStart(2, '0');
+    const d = String(val.getUTCDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+  const str = String(val).trim();
+  if (!str) return '';
+  const isoMatch = str.match(/^(\d{4}-\d{2}-\d{2})/);
+  if (isoMatch) return isoMatch[1];
+  const dt = new Date(str);
+  if (Number.isNaN(dt.getTime())) return '';
+  const y = dt.getUTCFullYear();
+  const m = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(dt.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function valorTexto(val) {
+  if (val == null) return '';
+  return String(val).trim();
+}
+
+function mapearFilaExportacion(t) {
+  return [
+    valorTexto(t?.nombre),
+    valorTexto(t?.apellido),
+    valorTexto(t?.tipo_documento) || 'CC',
+    valorTexto(t?.cedula),
+    formatearFechaIso(t?.fecha_nacimiento),
+    formatearFechaIso(t?.fecha_ingreso),
+    formatearFechaIso(t?.fecha_retiro),
+    valorTexto(t?.sexo),
+    valorTexto(t?.telefono),
+    valorTexto(t?.email),
+    valorTexto(t?.contacto_emergencia_nombre),
+    valorTexto(t?.contacto_emergencia_celular),
+    valorTexto(t?.rol_sistema || t?.rol) || 'trabajador',
+    valorTexto(t?.cargo || t?.subcargo || t?.subcargo_nombre),
+    valorTexto(t?.obra || t?.obra_nombre || t?.obra_codigo)
+  ];
+}
+
+function aplicarEstiloEncabezado(sheet) {
+  const headerRow = sheet.getRow(1);
+  headerRow.font = HEADER_FONT;
+  headerRow.fill = HEADER_FILL;
+}
+
 async function construirPlantillaWorkbook() {
   const workbook = new ExcelJS.Workbook();
   workbook.creator = 'CheckInOut';
@@ -81,13 +140,7 @@ async function construirPlantillaWorkbook() {
   sheet.addRow(PLANTILLA_COLUMNAS);
   sheet.addRow(FILA_EJEMPLO);
 
-  const headerRow = sheet.getRow(1);
-  headerRow.font = { bold: true, color: { argb: 'FFFFFFFF' } };
-  headerRow.fill = {
-    type: 'pattern',
-    pattern: 'solid',
-    fgColor: { argb: 'FF1E3A6E' }
-  };
+  aplicarEstiloEncabezado(sheet);
 
   sheet.columns = PLANTILLA_COLUMNAS.map((col) => ({
     key: col,
@@ -96,13 +149,7 @@ async function construirPlantillaWorkbook() {
 
   const info = workbook.addWorksheet('Instrucciones');
   info.addRow(['Columna', 'Obligatorio', 'Formato / Valores válidos', 'Ejemplo']);
-  const infoHeader = info.getRow(1);
-  infoHeader.font = { bold: true, color: { argb: 'FFFFFFFF' } };
-  infoHeader.fill = {
-    type: 'pattern',
-    pattern: 'solid',
-    fgColor: { argb: 'FF1E3A6E' }
-  };
+  aplicarEstiloEncabezado(info);
   for (const fila of INSTRUCCIONES_FILAS) {
     info.addRow(fila);
   }
@@ -112,6 +159,45 @@ async function construirPlantillaWorkbook() {
     { width: 48 },
     { width: 26 }
   ];
+
+  return workbook;
+}
+
+async function generarExcelTrabajadores(trabajadores = []) {
+  const workbook = new ExcelJS.Workbook();
+  workbook.creator = 'CheckInOut';
+  workbook.created = new Date();
+
+  const sheet = workbook.addWorksheet('Trabajadores', {
+    views: [{ state: 'frozen', ySplit: 1 }]
+  });
+
+  sheet.addRow(PLANTILLA_COLUMNAS);
+  aplicarEstiloEncabezado(sheet);
+
+  const lista = Array.isArray(trabajadores) ? trabajadores : [];
+  const anchos = PLANTILLA_COLUMNAS.map((col) => Math.max(col.length + 4, 18));
+
+  for (const trabajador of lista) {
+    const fila = mapearFilaExportacion(trabajador);
+    sheet.addRow(fila);
+    fila.forEach((val, idx) => {
+      const len = String(val || '').length + 4;
+      if (len > anchos[idx]) {
+        anchos[idx] = Math.min(len, 40);
+      }
+    });
+  }
+
+  sheet.columns = PLANTILLA_COLUMNAS.map((col, idx) => ({
+    key: col,
+    width: anchos[idx]
+  }));
+
+  sheet.autoFilter = {
+    from: { row: 1, column: 1 },
+    to: { row: 1, column: PLANTILLA_COLUMNAS.length }
+  };
 
   return workbook;
 }
@@ -182,5 +268,6 @@ async function parsearYValidarPlantilla(buffer) {
 module.exports = {
   PLANTILLA_COLUMNAS,
   construirPlantillaWorkbook,
+  generarExcelTrabajadores,
   parsearYValidarPlantilla
 };

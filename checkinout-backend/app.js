@@ -31,7 +31,8 @@ app.use(
       }
       return callback(new Error(`Origen no permitido por CORS: ${origin}`));
     },
-    credentials: true
+    credentials: true,
+    exposedHeaders: ['Content-Disposition']
   })
 );
 app.use(express.json());

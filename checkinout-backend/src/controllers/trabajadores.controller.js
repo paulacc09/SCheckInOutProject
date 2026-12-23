@@ -7,6 +7,7 @@ const { obtenerNombreCompleto } = require('../utils/usuario');
 const { enviarCorreoBienvenida } = require('../utils/emails');
 const {
   construirPlantillaWorkbook,
+  generarExcelTrabajadores,
   parsearYValidarPlantilla
 } = require('../utils/trabajadoresExcel');
 
@@ -802,6 +803,111 @@ const descargarPlantilla = async (req, res) => {
   }
 };
 
+const fechaActualColombiaIso = () => {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Bogota',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).format(new Date());
+  } catch {
+    return new Date().toISOString().slice(0, 10);
+  }
+};
+
+const exportarExcel = async (req, res) => {
+  if (req.usuario?.rol !== 'administrador') {
+    return error(res, 'Solo el administrador puede exportar la base de datos de personal.', 403);
+  }
+
+  try {
+    const empresaId = req.usuario.empresa_id;
+    const { estado, obra_id, busqueda, q } = req.query || {};
+
+    let whereClause = 'WHERE t.empresa_id = ?';
+    const params = [empresaId];
+
+    if (estado === 'activo' || estado === 'inactivo') {
+      whereClause += ' AND t.estado = ?';
+      params.push(estado);
+    } else if (estado === 'retirado') {
+      whereClause += ' AND t.fecha_retiro IS NOT NULL';
+    }
+
+    if (obra_id) {
+      whereClause += ' AND ob.id = ?';
+      params.push(String(obra_id).trim());
+    }
+
+    const termino = String(busqueda ?? q ?? '').trim();
+    if (termino) {
+      const likeNombre = `%${termino.toLowerCase()}%`;
+      const likeCedula = `%${termino.replace(/\s+/g, '')}%`;
+      whereClause += ` AND (
+        LOWER(t.nombre) LIKE ?
+        OR LOWER(t.apellido) LIKE ?
+        OR LOWER(CONCAT(t.nombre, ' ', t.apellido)) LIKE ?
+        OR CAST(t.cedula AS CHAR) LIKE ?
+      )`;
+      params.push(likeNombre, likeNombre, likeNombre, likeCedula);
+    }
+
+    const sql = `
+      SELECT t.nombre,
+             t.apellido,
+             t.tipo_documento,
+             t.cedula,
+             t.fecha_nacimiento,
+             t.fecha_ingreso,
+             t.fecha_retiro,
+             t.sexo,
+             t.telefono,
+             t.email,
+             t.contacto_emergencia_nombre,
+             t.contacto_emergencia_celular,
+             COALESCE(u.rol, t.rol_sistema, 'trabajador') AS rol_sistema,
+             s.nombre AS subcargo,
+             ob.nombre AS obra_nombre,
+             ob.codigo AS obra_codigo
+      FROM trabajadores t
+      LEFT JOIN subcargos s ON s.id = t.subcargo_id
+      LEFT JOIN usuarios u ON u.id = t.usuario_id
+      LEFT JOIN (
+        SELECT a1.trabajador_id, a1.obra_id
+        FROM asignaciones a1
+        INNER JOIN (
+          SELECT trabajador_id, MAX(id) AS max_id
+          FROM asignaciones
+          WHERE estado = 'activo'
+          GROUP BY trabajador_id
+        ) a2 ON a2.max_id = a1.id
+      ) a ON a.trabajador_id = t.id
+      LEFT JOIN obras ob ON ob.id = a.obra_id
+      ${whereClause}
+      ORDER BY t.nombre ASC, t.apellido ASC, t.id ASC
+    `;
+
+    const [rows] = await db.query(sql, params);
+    const workbook = await generarExcelTrabajadores(rows);
+    const fechaArchivo = fechaActualColombiaIso();
+
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    );
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="base-datos-personal-${fechaArchivo}.xlsx"`
+    );
+
+    await workbook.xlsx.write(res);
+    return res.end();
+  } catch (err) {
+    return error(res, err.message, 500);
+  }
+};
+
 const importarExcel = async (req, res) => {
   if (!req.file || !req.file.buffer) {
     return error(res, 'Debes adjuntar un archivo Excel (.xlsx).', 400);
@@ -1052,5 +1158,6 @@ module.exports = {
   guardarDescriptor,
   identificarPorDescriptor,
   descargarPlantilla,
+  exportarExcel,
   importarExcel
 };
