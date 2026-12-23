@@ -6,6 +6,7 @@ import Modal from "../../components/Modal";
 import EmptyState from "../../components/EmptyState";
 import { useAuth } from "../../context/AuthContext";
 import { normalizarListaObras, obtenerObraAsignada } from "../../utils/obraAsignada";
+import { normalizarOracion } from "../../utils/texto";
 
 const formatearFechaTabla = (f) => {
   if (!f) return "—";
@@ -125,7 +126,7 @@ export default function Novedades() {
       await api.post("/novedades", {
         trabajador_id: form.trabajador_id,
         tipo: form.tipo,
-        descripcion: form.descripcion.trim(),
+        descripcion: normalizarOracion(form.descripcion),
         fecha: form.fecha || undefined,
         obra_id: form.obra_id,
       });
@@ -394,6 +395,7 @@ export default function Novedades() {
                     rows={3}
                     value={form.descripcion}
                     onChange={(e) => setForm((f) => ({ ...f, descripcion: e.target.value }))}
+                    onBlur={(e) => setForm((f) => ({ ...f, descripcion: normalizarOracion(e.target.value) }))}
                     placeholder="Describe la novedad…"
                   />
                 </div>

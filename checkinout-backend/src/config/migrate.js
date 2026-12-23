@@ -1,3 +1,5 @@
+const { normalizarTitleCase } = require('../utils/texto');
+
 const hasColumn = async (executor, tableName, columnName) => {
   const [rows] = await executor.query(
     `SELECT COUNT(*) AS total
@@ -180,13 +182,59 @@ async function runMigrations(executor) {
     WHERE t.id IS NULL
       AND u.rol IN ('encargado', 'inspector_sst', 'administrador')
   `);
+
+  await normalizarTextosExistentes(executor);
+}
+
+const TABLAS_NORMALIZACION = [
+  { tabla: 'obras', columnas: ['nombre', 'ciudad', 'direccion'] },
+  { tabla: 'usuarios', columnas: ['nombre', 'apellido'] },
+  { tabla: 'trabajadores', columnas: ['nombre', 'apellido', 'contacto_emergencia_nombre'] },
+  { tabla: 'empresas', columnas: ['nombre', 'direccion', 'representante_legal'] },
+  { tabla: 'subcargos', columnas: ['nombre'] },
+  { tabla: 'dispositivos', columnas: ['nombre'] }
+];
+
+async function normalizarTextosExistentes(executor) {
+  for (const { tabla, columnas } of TABLAS_NORMALIZACION) {
+    try {
+      const [rows] = await executor.query(
+        `SELECT id, ${columnas.join(', ')} FROM ${tabla}`
+      );
+      if (!Array.isArray(rows) || rows.length === 0) continue;
+
+      for (const row of rows) {
+        const sets = [];
+        const params = [];
+        for (const col of columnas) {
+          const actual = row[col];
+          if (actual == null || String(actual).trim() === '') continue;
+          const normalizado = normalizarTitleCase(actual);
+          if (normalizado !== actual) {
+            sets.push(`${col} = ?`);
+            params.push(normalizado);
+          }
+        }
+        if (sets.length > 0) {
+          params.push(row.id);
+          await executor.query(
+            `UPDATE ${tabla} SET ${sets.join(', ')} WHERE id = ?`,
+            params
+          );
+        }
+      }
+    } catch (err) {
+      // Si alguna tabla aún no existe en entornos parciales, no detener el arranque
+      console.error(`⚠️ Error normalizando textos existentes en ${tabla}:`, err.message);
+    }
+  }
 }
 
 async function runCli() {
   const pool = require('./db');
   await runMigrations(pool);
-  console.log('✅ Migraciones 001 a 007 verificadas/aplicadas');
+  console.log('✅ Migraciones 001 a 007 y normalización de textos verificadas/aplicadas');
   await pool.end();
 }
 
-module.exports = { runMigrations, runCli };
+module.exports = { runMigrations, normalizarTextosExistentes, runCli };

@@ -3,6 +3,7 @@ import { Loader2 } from "lucide-react";
 import TopBar from "../../components/TopBar";
 import FlashBanner from "../../components/FlashBanner";
 import api from "../../api/axios";
+import { normalizarOracion } from "../../utils/texto";
 
 const TAB_KEYS = ["Pendientes", "Novedades", "Traspasos", "Todas"];
 
@@ -128,7 +129,7 @@ export default function NovedadesAdmin() {
     setResolvingTraspasoId(id);
     setFlash(null);
     try {
-      const obs = (traspasoObsMap[id] ?? "").trim();
+      const obs = normalizarOracion(traspasoObsMap[id] ?? "");
       const { data } = await api.patch(`/traspasos/${id}/estado`, {
         estado,
         observaciones: obs || undefined,
@@ -167,7 +168,7 @@ export default function NovedadesAdmin() {
     try {
       const { data } = await api.patch(`/novedades/${id}/resolver`, {
         estado,
-        observacion_resolucion: motivosMap[id] ?? "",
+        observacion_resolucion: normalizarOracion(motivosMap[id] ?? ""),
       });
       if (data?.ok === false) {
         setFlash({ type: "error", message: data.message || "No se pudo resolver" });
@@ -309,6 +310,7 @@ export default function NovedadesAdmin() {
                           placeholder="Observaciones (opcional)"
                           value={traspasoObsMap[tr.id] ?? ""}
                           onChange={(e) => setTraspasoObs(tr.id, e.target.value)}
+                          onBlur={(e) => setTraspasoObs(tr.id, normalizarOracion(e.target.value))}
                           disabled={resolvingTraspasoId === tr.id}
                         />
                         <div className="flex flex-wrap gap-2">
@@ -404,6 +406,7 @@ export default function NovedadesAdmin() {
                         placeholder="Motivo de rechazo (opcional)"
                         value={motivosMap[n.id] ?? ""}
                         onChange={(e) => setMotivo(n.id, e.target.value)}
+                        onBlur={(e) => setMotivo(n.id, normalizarOracion(e.target.value))}
                         disabled={resolvingId === n.id}
                       />
                       <div className="flex flex-wrap gap-2">

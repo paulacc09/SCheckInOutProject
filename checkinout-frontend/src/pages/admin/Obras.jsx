@@ -8,6 +8,7 @@ import FlashBanner from "../../components/FlashBanner";
 import SortTh from "../../components/SortTh";
 import { useSortable } from "../../hooks/useSortable";
 import { paginate } from "../../services/pagination";
+import { normalizarTitleCase } from "../../utils/texto";
 
 const PAGE_SIZE = 8;
 
@@ -187,10 +188,10 @@ export default function Obras() {
     setSaving(true);
     setFlash(null);
     const payload = {
-      codigo: form.codigo.trim(),
-      nombre: form.nombre.trim(),
-      ciudad: form.ciudad?.trim() || null,
-      direccion: form.direccion?.trim() || null,
+      codigo: form.codigo.trim().toUpperCase(),
+      nombre: normalizarTitleCase(form.nombre),
+      ciudad: form.ciudad?.trim() ? normalizarTitleCase(form.ciudad) : null,
+      direccion: form.direccion?.trim() ? normalizarTitleCase(form.direccion) : null,
       fecha_inicio: form.fecha_inicio?.trim() || null,
       fecha_fin: form.fecha_fin?.trim() || null,
       responsable_sst_id: form.responsable_sst_id || null,
@@ -347,16 +348,31 @@ export default function Obras() {
           </div>
           <div>
             <label className="label">Nombre de la obra</label>
-            <input className="input" value={form.nombre} onChange={(e) => setForm((f) => ({ ...f, nombre: e.target.value }))} />
+            <input
+              className="input"
+              value={form.nombre}
+              onChange={(e) => setForm((f) => ({ ...f, nombre: e.target.value }))}
+              onBlur={(e) => setForm((f) => ({ ...f, nombre: normalizarTitleCase(e.target.value) }))}
+            />
             {formErr.nombre && <p className="text-xs text-red-600 mt-1">{formErr.nombre}</p>}
           </div>
           <div>
             <label className="label">Dirección/Ubicación</label>
-            <input className="input" value={form.direccion} onChange={(e) => setForm((f) => ({ ...f, direccion: e.target.value }))} />
+            <input
+              className="input"
+              value={form.direccion}
+              onChange={(e) => setForm((f) => ({ ...f, direccion: e.target.value }))}
+              onBlur={(e) => setForm((f) => ({ ...f, direccion: normalizarTitleCase(e.target.value) }))}
+            />
           </div>
           <div>
             <label className="label">Ciudad</label>
-            <input className="input" value={form.ciudad} onChange={(e) => setForm((f) => ({ ...f, ciudad: e.target.value }))} />
+            <input
+              className="input"
+              value={form.ciudad}
+              onChange={(e) => setForm((f) => ({ ...f, ciudad: e.target.value }))}
+              onBlur={(e) => setForm((f) => ({ ...f, ciudad: normalizarTitleCase(e.target.value) }))}
+            />
           </div>
           <div>
             <label className="label">Inspector SST (opcional)</label>

@@ -7,6 +7,7 @@ const {
   DEFAULT_DIAS_AVISO_SST,
   verificarVencimientosSST
 } = require('../services/vencimientosSst.service');
+const { normalizarTitleCase, normalizarEmail } = require('../utils/texto');
 
 const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const nitRegex = /^[0-9-]{5,}$/;
@@ -31,11 +32,14 @@ const registrar = async (req, res) => {
     telefono: adminTelefono
   } = admin;
 
-  const nombreEmpresaLimpio = String(nombre || '').trim();
+  const nombreEmpresaLimpio = normalizarTitleCase(nombre || '');
   const nitLimpio = String(nit || '').trim();
-  const adminNombreLimpio = String(adminNombre || '').trim();
-  const adminApellidoLimpio = String(adminApellido || '').trim();
-  const adminEmailLimpio = String(adminEmail || '').trim().toLowerCase();
+  const empresaEmailLimpio = empresaEmail ? normalizarEmail(empresaEmail) : null;
+  const direccionLimpia = direccion ? normalizarTitleCase(direccion) : null;
+  const representanteLegalLimpio = representante_legal ? normalizarTitleCase(representante_legal) : null;
+  const adminNombreLimpio = normalizarTitleCase(adminNombre || '');
+  const adminApellidoLimpio = normalizarTitleCase(adminApellido || '');
+  const adminEmailLimpio = normalizarEmail(adminEmail || '');
   const adminPasswordLimpio = String(adminPassword || '');
 
   if (!nombreEmpresaLimpio || nombreEmpresaLimpio.length < 3) {
@@ -85,9 +89,9 @@ const registrar = async (req, res) => {
         nombreEmpresaLimpio,
         nitLimpio,
         empresaTelefono || null,
-        empresaEmail || null,
-        direccion || null,
-        representante_legal || null
+        empresaEmailLimpio,
+        direccionLimpia,
+        representanteLegalLimpio
       ]
     );
 

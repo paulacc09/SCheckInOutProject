@@ -3,6 +3,7 @@ const bcrypt = require('bcryptjs');
 const db = require('../config/db');
 const { success, error } = require('../utils/response');
 const { enviarCorreoBienvenida } = require('../utils/emails');
+const { normalizarTitleCase, normalizarEmail } = require('../utils/texto');
 
 const ROLES_PLATAFORMA = ['administrador', 'inspector_sst', 'encargado'];
 
@@ -28,11 +29,14 @@ const listar = async (req, res) => {
 
 const crear = async (req, res) => {
   const { nombre, apellido, email, rol, obra_id, cedula, tipo_documento, telefono } = req.body;
-  if (!nombre || !apellido || !email || !rol) {
+  const nombreNorm = normalizarTitleCase(nombre);
+  const apellidoNorm = normalizarTitleCase(apellido);
+  const emailNorm = normalizarEmail(email);
+  if (!nombreNorm || !apellidoNorm || !emailNorm || !rol) {
     return error(res, 'nombre, apellido, email y rol son obligatorios', 400);
   }
   try {
-    const [existe] = await db.query('SELECT id FROM usuarios WHERE email = ? LIMIT 1', [email]);
+    const [existe] = await db.query('SELECT id FROM usuarios WHERE email = ? LIMIT 1', [emailNorm]);
     if (existe.length) {
       return error(res, 'El email ya está registrado', 400);
     }
@@ -54,28 +58,28 @@ const crear = async (req, res) => {
     const [result] = await db.query(
       `INSERT INTO usuarios (empresa_id, nombre, apellido, email, password_hash, rol, obra_id, cedula, tipo_documento, telefono)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [empresaId, nombre, apellido, email, password_hash, rol, obraIdSanitized, cedula || null, tipo_documento || 'CC', telefono || null]
+      [empresaId, nombreNorm, apellidoNorm, emailNorm, password_hash, rol, obraIdSanitized, cedula || null, tipo_documento || 'CC', telefono || null]
     );
 
     // Sincronizar con Gestión de Personal (trabajadores)
     const [trabExiste] = await db.query(
       `SELECT id FROM trabajadores WHERE empresa_id = ? AND (email = ? OR (? IS NOT NULL AND cedula = ?)) LIMIT 1`,
-      [empresaId, email, cedula || null, cedula || null]
+      [empresaId, emailNorm, cedula || null, cedula || null]
     );
     if (trabExiste.length) {
       await db.query(
         `UPDATE trabajadores SET usuario_id = ?, rol_sistema = ?, nombre = ?, apellido = ?, tipo_documento = ?, telefono = ?, email = ? WHERE id = ?`,
-        [result.insertId, rol, nombre, apellido, tipo_documento || 'CC', telefono || null, email, trabExiste[0].id]
+        [result.insertId, rol, nombreNorm, apellidoNorm, tipo_documento || 'CC', telefono || null, emailNorm, trabExiste[0].id]
       );
     } else {
       await db.query(
         `INSERT INTO trabajadores (empresa_id, usuario_id, nombre, apellido, tipo_documento, cedula, telefono, email, rol_sistema, estado)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'activo')`,
-        [empresaId, result.insertId, nombre, apellido, tipo_documento || 'CC', cedula || `USR-${result.insertId}`, telefono || null, email, rol]
+        [empresaId, result.insertId, nombreNorm, apellidoNorm, tipo_documento || 'CC', cedula || `USR-${result.insertId}`, telefono || null, emailNorm, rol]
       );
     }
 
-    enviarCorreoBienvenida({ email, nombre, apellido, passwordTemporal }).catch(console.error);
+    enviarCorreoBienvenida({ email: emailNorm, nombre: nombreNorm, apellido: apellidoNorm, passwordTemporal }).catch(console.error);
     return success(res, { id: result.insertId }, 201);
   } catch (err) {
     return error(res, err.message, 500);
@@ -84,6 +88,8 @@ const crear = async (req, res) => {
 
 const actualizar = async (req, res) => {
   const { nombre, apellido, rol, obra_id, password, estado, cedula, tipo_documento, telefono } = req.body;
+  const nombreNorm = nombre != null ? normalizarTitleCase(nombre) : nombre;
+  const apellidoNorm = apellido != null ? normalizarTitleCase(apellido) : apellido;
   const empresaId = req.usuario.empresa_id;
   const id = req.params.id;
   try {
@@ -105,7 +111,7 @@ const actualizar = async (req, res) => {
         `UPDATE usuarios
          SET nombre = ?, apellido = ?, rol = ?, obra_id = ?, estado = ?, cedula = ?, tipo_documento = ?, telefono = ?, password_hash = ?
          WHERE id = ? AND empresa_id = ?`,
-        [nombre, apellido, rol, obraIdSanitized, estado, cedula || null, tipo_documento || 'CC', telefono || null, password_hash, id, empresaId]
+        [nombreNorm, apellidoNorm, rol, obraIdSanitized, estado, cedula || null, tipo_documento || 'CC', telefono || null, password_hash, id, empresaId]
       );
       if (!result.affectedRows) return error(res, 'Usuario no encontrado', 404);
     } else {
@@ -113,7 +119,7 @@ const actualizar = async (req, res) => {
         `UPDATE usuarios
          SET nombre = ?, apellido = ?, rol = ?, obra_id = ?, estado = ?, cedula = ?, tipo_documento = ?, telefono = ?
          WHERE id = ? AND empresa_id = ?`,
-        [nombre, apellido, rol, obraIdSanitized, estado, cedula || null, tipo_documento || 'CC', telefono || null, id, empresaId]
+        [nombreNorm, apellidoNorm, rol, obraIdSanitized, estado, cedula || null, tipo_documento || 'CC', telefono || null, id, empresaId]
       );
       if (!result.affectedRows) return error(res, 'Usuario no encontrado', 404);
     }
@@ -123,7 +129,7 @@ const actualizar = async (req, res) => {
       `UPDATE trabajadores
        SET nombre = ?, apellido = ?, rol_sistema = ?, cedula = COALESCE(NULLIF(?, ''), cedula), tipo_documento = ?, telefono = ?, estado = ?
        WHERE usuario_id = ? AND empresa_id = ?`,
-      [nombre, apellido, rol, cedula || '', tipo_documento || 'CC', telefono || null, estado === 'inactivo' ? 'inactivo' : 'activo', id, empresaId]
+      [nombreNorm, apellidoNorm, rol, cedula || '', tipo_documento || 'CC', telefono || null, estado === 'inactivo' ? 'inactivo' : 'activo', id, empresaId]
     );
 
     return success(res, { mensaje: 'Usuario actualizado' });

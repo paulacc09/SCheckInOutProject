@@ -3,6 +3,7 @@ import { Loader2, ShieldAlert } from "lucide-react";
 import TopBar from "../../components/TopBar";
 import FlashBanner from "../../components/FlashBanner";
 import * as configService from "../../services/configService";
+import { normalizarTitleCase, normalizarEmail } from "../../utils/texto";
 
 const TOGGLES = [
   ["ausencias", "Notificar ausencias", "Alerta al admin si un trabajador no asiste"],
@@ -26,7 +27,7 @@ function formatearEquivalenciaMeses(valor) {
 export default function Configuracion() {
   const [flash, setFlash] = useState(null);
   const [form, setForm] = useState({
-    empresa: { nombre: "", nit: "", correo: "", telefono: "" },
+    empresa: { nombre: "", nit: "", correo: "", telefono: "", direccion: "", representante_legal: "" },
     horario: { inicio: "", cierre: "" },
     notificaciones: {
       ausencias: true,
@@ -53,7 +54,18 @@ export default function Configuracion() {
         configService.obtenerVigenciasSST(),
       ]);
       if (cfgRes.ok && cfgRes.data) {
-        setForm(cfgRes.data);
+        setForm({
+          ...cfgRes.data,
+          empresa: {
+            nombre: "",
+            nit: "",
+            correo: "",
+            telefono: "",
+            direccion: "",
+            representante_legal: "",
+            ...(cfgRes.data.empresa || {}),
+          },
+        });
       }
       if (vigRes.ok && vigRes.data) {
         setVigencias({
@@ -85,9 +97,30 @@ export default function Configuracion() {
   };
 
   const guardar = async () => {
-    const r = await configService.saveConfig(form);
+    const payload = {
+      ...form,
+      empresa: {
+        ...form.empresa,
+        nombre: normalizarTitleCase(form.empresa.nombre),
+        correo: normalizarEmail(form.empresa.correo),
+        direccion: normalizarTitleCase(form.empresa.direccion || ""),
+        representante_legal: normalizarTitleCase(form.empresa.representante_legal || ""),
+      },
+    };
+    const r = await configService.saveConfig(payload);
     if (r.ok) {
-      setForm(r.data);
+      setForm({
+        ...r.data,
+        empresa: {
+          nombre: "",
+          nit: "",
+          correo: "",
+          telefono: "",
+          direccion: "",
+          representante_legal: "",
+          ...(r.data?.empresa || {}),
+        },
+      });
       setFlash({ type: "ok", message: "Cambios guardados" });
     } else {
       setFlash({ type: "error", message: r.message || "Error al guardar cambios" });
@@ -147,15 +180,43 @@ export default function Configuracion() {
               <h3 className="font-semibold text-slate-800">Información de la empresa</h3>
               <div>
                 <label className="label">Nombre de la empresa</label>
-                <input className="input w-full bg-slate-100" value={form.empresa.nombre} onChange={(e) => setForm((f) => ({ ...f, empresa: { ...f.empresa, nombre: e.target.value } }))} />
+                <input
+                  className="input w-full bg-slate-100"
+                  value={form.empresa.nombre}
+                  onChange={(e) => setForm((f) => ({ ...f, empresa: { ...f.empresa, nombre: e.target.value } }))}
+                  onBlur={(e) => setForm((f) => ({ ...f, empresa: { ...f.empresa, nombre: normalizarTitleCase(e.target.value) } }))}
+                />
               </div>
               <div>
                 <label className="label">NIT</label>
                 <input className="input w-full bg-slate-100" value={form.empresa.nit} onChange={(e) => setForm((f) => ({ ...f, empresa: { ...f.empresa, nit: e.target.value } }))} />
               </div>
               <div>
+                <label className="label">Representante legal</label>
+                <input
+                  className="input w-full bg-slate-100"
+                  value={form.empresa.representante_legal || ""}
+                  onChange={(e) => setForm((f) => ({ ...f, empresa: { ...f.empresa, representante_legal: e.target.value } }))}
+                  onBlur={(e) => setForm((f) => ({ ...f, empresa: { ...f.empresa, representante_legal: normalizarTitleCase(e.target.value) } }))}
+                />
+              </div>
+              <div>
+                <label className="label">Dirección</label>
+                <input
+                  className="input w-full bg-slate-100"
+                  value={form.empresa.direccion || ""}
+                  onChange={(e) => setForm((f) => ({ ...f, empresa: { ...f.empresa, direccion: e.target.value } }))}
+                  onBlur={(e) => setForm((f) => ({ ...f, empresa: { ...f.empresa, direccion: normalizarTitleCase(e.target.value) } }))}
+                />
+              </div>
+              <div>
                 <label className="label">Correo</label>
-                <input className="input w-full bg-slate-100" value={form.empresa.correo} onChange={(e) => setForm((f) => ({ ...f, empresa: { ...f.empresa, correo: e.target.value } }))} />
+                <input
+                  className="input w-full bg-slate-100"
+                  value={form.empresa.correo}
+                  onChange={(e) => setForm((f) => ({ ...f, empresa: { ...f.empresa, correo: e.target.value } }))}
+                  onBlur={(e) => setForm((f) => ({ ...f, empresa: { ...f.empresa, correo: normalizarEmail(e.target.value) } }))}
+                />
               </div>
               <div>
                 <label className="label">Teléfono</label>

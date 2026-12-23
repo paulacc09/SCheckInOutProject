@@ -1,5 +1,6 @@
 const db = require('../config/db');
 const { success, error } = require('../utils/response');
+const { normalizarTitleCase, normalizarCodigo } = require('../utils/texto');
 
 const sanitizeOptional = (value) => (value ? value : null);
 const codigoRegex = /^[A-Z0-9-]{3,20}$/;
@@ -138,13 +139,16 @@ const generarCodigoObra = async (empresaId) => {
 const crear = async (req, res) => {
   let { codigo, nombre, ciudad, direccion, fecha_inicio, fecha_fin, responsable_sst_id, encargado_id, id_dispositivo } = req.body;
   try {
-    let codigoLimpio = String(codigo || '').trim();
+    let codigoLimpio = normalizarCodigo(codigo || '');
     if (!codigoLimpio) {
       codigoLimpio = await generarCodigoObra(req.usuario.empresa_id);
     }
     codigo = codigoLimpio;
+    nombre = normalizarTitleCase(nombre || '');
+    ciudad = ciudad ? normalizarTitleCase(ciudad) : '';
+    direccion = direccion ? normalizarTitleCase(direccion) : '';
 
-    if (!nombre || !String(nombre).trim()) return error(res, 'nombre es requerido', 400);
+    if (!nombre) return error(res, 'nombre es requerido', 400);
     if (!validarDatosObra({ codigo, nombre, ciudad, direccion, fecha_inicio, fecha_fin }, res)) return;
 
     const ciudadSanitized = sanitizeOptional(ciudad);
@@ -178,7 +182,11 @@ const crear = async (req, res) => {
 };
 
 const actualizar = async (req, res) => {
-  const { codigo, nombre, ciudad, direccion, fecha_inicio, fecha_fin, responsable_sst_id, encargado_id, id_dispositivo } = req.body;
+  let { codigo, nombre, ciudad, direccion, fecha_inicio, fecha_fin, responsable_sst_id, encargado_id, id_dispositivo } = req.body;
+  codigo = normalizarCodigo(codigo || '');
+  nombre = normalizarTitleCase(nombre || '');
+  ciudad = ciudad ? normalizarTitleCase(ciudad) : '';
+  direccion = direccion ? normalizarTitleCase(direccion) : '';
   if (!validarDatosObra({ codigo, nombre, ciudad, direccion, fecha_inicio, fecha_fin }, res)) return;
   try {
     const ciudadSanitized = sanitizeOptional(ciudad);

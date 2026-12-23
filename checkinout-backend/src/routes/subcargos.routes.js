@@ -3,6 +3,7 @@ const router = express.Router();
 const db = require('../config/db');
 const { success, error } = require('../utils/response');
 const { verificarToken } = require('../utils/middlewares/auth.middleware');
+const { normalizarTitleCase, normalizarOracion } = require('../utils/texto');
 
 router.get('/', verificarToken, async (req, res) => {
   try {
@@ -19,7 +20,11 @@ router.post('/', verificarToken, async (req, res) => {
   if (req.usuario?.rol !== 'administrador') {
     return error(res, 'Solo el administrador puede crear cargos.', 403);
   }
-  const nombreLimpio = String(req.body?.nombre || '').trim();
+  const nombreLimpio = normalizarTitleCase(req.body?.nombre || '');
+  const descripcionLimpia =
+    req.body?.descripcion !== undefined && String(req.body.descripcion || '').trim() !== ''
+      ? normalizarOracion(req.body.descripcion)
+      : undefined;
   if (nombreLimpio.length < 2 || nombreLimpio.length > 80) {
     return error(res, 'El nombre del cargo debe tener entre 2 y 80 caracteres.', 400);
   }
@@ -33,13 +38,47 @@ router.post('/', verificarToken, async (req, res) => {
       if (Number(actual.estado) === 1) {
         return error(res, 'Ya existe un cargo con ese nombre.', 400);
       }
-      await db.query(`UPDATE subcargos SET estado = 1, nombre = ? WHERE id = ?`, [nombreLimpio, actual.id]);
+      if (descripcionLimpia !== undefined) {
+        try {
+          await db.query(
+            `UPDATE subcargos SET estado = 1, nombre = ?, descripcion = ? WHERE id = ?`,
+            [nombreLimpio, descripcionLimpia, actual.id]
+          );
+        } catch (colErr) {
+          if (colErr.code === 'ER_BAD_FIELD_ERROR') {
+            await db.query(`UPDATE subcargos SET estado = 1, nombre = ? WHERE id = ?`, [nombreLimpio, actual.id]);
+          } else {
+            throw colErr;
+          }
+        }
+      } else {
+        await db.query(`UPDATE subcargos SET estado = 1, nombre = ? WHERE id = ?`, [nombreLimpio, actual.id]);
+      }
       return success(res, { id: actual.id, nombre: nombreLimpio, estado: 1 });
     }
-    const [result] = await db.query(
-      `INSERT INTO subcargos (nombre, estado) VALUES (?, 1)`,
-      [nombreLimpio]
-    );
+    let result;
+    if (descripcionLimpia !== undefined) {
+      try {
+        [result] = await db.query(
+          `INSERT INTO subcargos (nombre, descripcion, estado) VALUES (?, ?, 1)`,
+          [nombreLimpio, descripcionLimpia]
+        );
+      } catch (colErr) {
+        if (colErr.code === 'ER_BAD_FIELD_ERROR') {
+          [result] = await db.query(
+            `INSERT INTO subcargos (nombre, estado) VALUES (?, 1)`,
+            [nombreLimpio]
+          );
+        } else {
+          throw colErr;
+        }
+      }
+    } else {
+      [result] = await db.query(
+        `INSERT INTO subcargos (nombre, estado) VALUES (?, 1)`,
+        [nombreLimpio]
+      );
+    }
     return success(res, { id: result.insertId, nombre: nombreLimpio, estado: 1 }, 201);
   } catch (err) {
     return error(res, err.message, 500);

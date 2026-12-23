@@ -2,6 +2,7 @@ const bcrypt = require('bcryptjs');
 const pool = require('../config/db');
 const { success, error } = require('../utils/response');
 const { subirFoto } = require('../utils/cloudinary');
+const { normalizarTitleCase } = require('../utils/texto');
 
 const getUsuarioId = (req) => req.user?.id ?? req.usuario?.id;
 
@@ -33,11 +34,11 @@ const updatePerfil = async (req, res) => {
 
   if (nombre !== undefined) {
     campos.push('nombre = ?');
-    valores.push(nombre);
+    valores.push(normalizarTitleCase(nombre));
   }
   if (apellido !== undefined) {
     campos.push('apellido = ?');
-    valores.push(apellido);
+    valores.push(normalizarTitleCase(apellido));
   }
   if (telefono !== undefined) {
     campos.push('telefono = ?');

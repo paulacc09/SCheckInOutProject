@@ -4,6 +4,7 @@ import TopBar from "../../components/TopBar";
 import Modal from "../../components/Modal";
 import FlashBanner from "../../components/FlashBanner";
 import * as perfilService from "../../services/perfilService";
+import { normalizarTitleCase } from "../../utils/texto";
 
 export default function Perfil() {
   const [perfil, setPerfil] = useState(null);
@@ -39,15 +40,21 @@ export default function Perfil() {
   }, [perfil]);
 
   const guardarPerfil = async () => {
-    const r = await perfilService.updatePerfil(editForm);
+    const payload = {
+      ...editForm,
+      nombre: normalizarTitleCase(editForm.nombre),
+      apellido: normalizarTitleCase(editForm.apellido),
+    };
+    const r = await perfilService.updatePerfil(payload);
     if (r.ok) {
+      setEditForm(payload);
       setPerfil((p) =>
         p
           ? {
               ...p,
-              nombre: editForm.nombre,
-              apellido: editForm.apellido,
-              telefono: editForm.telefono,
+              nombre: payload.nombre,
+              apellido: payload.apellido,
+              telefono: payload.telefono,
             }
           : p
       );
@@ -171,8 +178,8 @@ export default function Perfil() {
             Cambiar foto de perfil
           </button>
           <div className="grid sm:grid-cols-2 gap-3">
-            <div><label className="label">Nombres</label><input className="input" value={editForm.nombre} onChange={(e) => setEditForm((f) => ({ ...f, nombre: e.target.value }))} /></div>
-            <div><label className="label">Apellidos</label><input className="input" value={editForm.apellido} onChange={(e) => setEditForm((f) => ({ ...f, apellido: e.target.value }))} /></div>
+            <div><label className="label">Nombres</label><input className="input" value={editForm.nombre} onChange={(e) => setEditForm((f) => ({ ...f, nombre: e.target.value }))} onBlur={(e) => setEditForm((f) => ({ ...f, nombre: normalizarTitleCase(e.target.value) }))} /></div>
+            <div><label className="label">Apellidos</label><input className="input" value={editForm.apellido} onChange={(e) => setEditForm((f) => ({ ...f, apellido: e.target.value }))} onBlur={(e) => setEditForm((f) => ({ ...f, apellido: normalizarTitleCase(e.target.value) }))} /></div>
             <div><label className="label">N° documento</label><input className="input bg-slate-100" value={editForm.documento} disabled /></div>
             <div><label className="label">Teléfono</label><input className="input" value={editForm.telefono} onChange={(e) => setEditForm((f) => ({ ...f, telefono: e.target.value }))} /></div>
             <div className="sm:col-span-2"><label className="label">Correo</label><input className="input bg-slate-100" value={editForm.correo} disabled /></div>

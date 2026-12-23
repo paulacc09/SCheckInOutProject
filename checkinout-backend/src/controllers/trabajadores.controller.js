@@ -11,6 +11,7 @@ const {
   parsearYValidarPlantilla
 } = require('../utils/trabajadoresExcel');
 const { verificarVencimientosSST } = require('../services/vencimientosSst.service');
+const { normalizarTitleCase, normalizarEmail } = require('../utils/texto');
 
 const sanitizeOptional = (value) => (value ? value : null);
 const cedulaRegex = /^\d{5,15}$/;
@@ -347,6 +348,8 @@ const crear = async (req, res) => {
   try {
     await conn.beginTransaction();
 
+    const nombreNormalizado = normalizarTitleCase(nombre);
+    const apellidoNormalizado = normalizarTitleCase(apellido);
     const tipoDocumentoFinal = tipo_documento || 'CC';
     const fechaNacimientoSanitized = sanitizeOptional(fecha_nacimiento);
     const fechaIngresoSanitized = String(fecha_ingreso).trim().slice(0, 10);
@@ -357,9 +360,9 @@ const crear = async (req, res) => {
     const fechaAlturasSanitized = sanitizeOptional(normalizarFechaInput(fecha_curso_alturas));
     const sexoSanitized = sanitizeOptional(sexo);
     const telefonoSanitized = sanitizeOptional(telefono ? String(telefono).trim() : '');
-    const emailSanitized = sanitizeOptional(email ? String(email).trim() : '');
+    const emailSanitized = sanitizeOptional(email ? normalizarEmail(email) : '');
     const contactoNombreSanitized = sanitizeOptional(
-      contacto_emergencia_nombre ? String(contacto_emergencia_nombre).trim() : ''
+      contacto_emergencia_nombre ? normalizarTitleCase(contacto_emergencia_nombre) : ''
     );
     const contactoCelularSanitized = sanitizeOptional(
       contacto_emergencia_celular ? String(contacto_emergencia_celular).trim() : ''
@@ -390,8 +393,8 @@ const crear = async (req, res) => {
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'activo')`,
         [
           req.usuario.empresa_id,
-          String(nombre).trim(),
-          String(apellido).trim(),
+          nombreNormalizado,
+          apellidoNormalizado,
           emailSanitized,
           passwordHash,
           rolFinal,
@@ -410,8 +413,8 @@ const crear = async (req, res) => {
       [
         req.usuario.empresa_id,
         usuarioId,
-        String(nombre).trim(),
-        String(apellido).trim(),
+        nombreNormalizado,
+        apellidoNormalizado,
         tipoDocumentoFinal,
         String(cedula).trim(),
         fechaNacimientoSanitized,
@@ -435,8 +438,8 @@ const crear = async (req, res) => {
     if (passwordTemporalParaCorreo && emailSanitized) {
       enviarCorreoBienvenida({
         email: emailSanitized,
-        nombre: String(nombre).trim(),
-        apellido: String(apellido).trim(),
+        nombre: nombreNormalizado,
+        apellido: apellidoNormalizado,
         passwordTemporal: passwordTemporalParaCorreo
       }).catch(console.error);
     }
@@ -508,6 +511,8 @@ const actualizar = async (req, res) => {
   try {
     await conn.beginTransaction();
 
+    const nombreNormalizado = normalizarTitleCase(nombre);
+    const apellidoNormalizado = normalizarTitleCase(apellido);
     const tipoDocumentoFinal = tipo_documento || 'CC';
     const fechaNacimientoSanitized = sanitizeOptional(fecha_nacimiento);
     const fechaIngresoSanitized = fecha_ingreso !== undefined
@@ -524,9 +529,9 @@ const actualizar = async (req, res) => {
       : undefined;
     const sexoSanitized = sanitizeOptional(sexo);
     const telefonoSanitized = sanitizeOptional(telefono ? String(telefono).trim() : '');
-    const emailSanitized = sanitizeOptional(email ? String(email).trim() : '');
+    const emailSanitized = sanitizeOptional(email ? normalizarEmail(email) : '');
     const contactoNombreSanitized = sanitizeOptional(
-      contacto_emergencia_nombre ? String(contacto_emergencia_nombre).trim() : ''
+      contacto_emergencia_nombre ? normalizarTitleCase(contacto_emergencia_nombre) : ''
     );
     const contactoCelularSanitized = sanitizeOptional(
       contacto_emergencia_celular ? String(contacto_emergencia_celular).trim() : ''
@@ -576,8 +581,8 @@ const actualizar = async (req, res) => {
              SET nombre=?, apellido=?, email=?, rol=?, obra_id=?, estado=?, cedula=?, tipo_documento=?, telefono=?, password_hash=?
              WHERE id=? AND empresa_id=?`,
             [
-              String(nombre).trim(),
-              String(apellido).trim(),
+              nombreNormalizado,
+              apellidoNormalizado,
               emailSanitized,
               rolFinal,
               rolFinal === 'administrador' ? null : obraIdSanitized,
@@ -596,8 +601,8 @@ const actualizar = async (req, res) => {
              SET nombre=?, apellido=?, email=?, rol=?, obra_id=?, estado=?, cedula=?, tipo_documento=?, telefono=?
              WHERE id=? AND empresa_id=?`,
             [
-              String(nombre).trim(),
-              String(apellido).trim(),
+              nombreNormalizado,
+              apellidoNormalizado,
               emailSanitized,
               rolFinal,
               rolFinal === 'administrador' ? null : obraIdSanitized,
@@ -627,8 +632,8 @@ const actualizar = async (req, res) => {
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             req.usuario.empresa_id,
-            String(nombre).trim(),
-            String(apellido).trim(),
+            nombreNormalizado,
+            apellidoNormalizado,
             emailSanitized,
             passwordHash,
             rolFinal,
@@ -671,8 +676,8 @@ const actualizar = async (req, res) => {
        WHERE id=? AND empresa_id=?`,
       [
         usuarioId,
-        String(nombre).trim(),
-        String(apellido).trim(),
+        nombreNormalizado,
+        apellidoNormalizado,
         tipoDocumentoFinal,
         String(cedula).trim(),
         fechaNacimientoSanitized,
@@ -702,8 +707,8 @@ const actualizar = async (req, res) => {
     if (passwordTemporalParaCorreo && emailSanitized) {
       enviarCorreoBienvenida({
         email: emailSanitized,
-        nombre: String(nombre).trim(),
-        apellido: String(apellido).trim(),
+        nombre: nombreNormalizado,
+        apellido: apellidoNormalizado,
         passwordTemporal: passwordTemporalParaCorreo
       }).catch(console.error);
     }
@@ -1101,8 +1106,13 @@ const importarExcel = async (req, res) => {
         obraId = foundObra;
       }
 
-      const emailSanitized = sanitizeOptional(fila.email);
-      const emailLower = emailSanitized ? emailSanitized.toLowerCase() : '';
+      const nombreNormalizado = normalizarTitleCase(fila.nombre);
+      const apellidoNormalizado = normalizarTitleCase(fila.apellido);
+      const contactoNombreNormalizado = sanitizeOptional(
+        fila.contacto_emergencia_nombre ? normalizarTitleCase(fila.contacto_emergencia_nombre) : ''
+      );
+      const emailSanitized = sanitizeOptional(fila.email ? normalizarEmail(fila.email) : '');
+      const emailLower = emailSanitized || '';
       if (ROLES_PLATAFORMA.includes(rolFinal) && emailsExistentes.has(emailLower)) {
         errores.push({
           fila: nFila,
@@ -1127,8 +1137,8 @@ const importarExcel = async (req, res) => {
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'activo')`,
             [
               empresaId,
-              fila.nombre,
-              fila.apellido,
+              nombreNormalizado,
+              apellidoNormalizado,
               emailSanitized,
               passwordHash,
               rolFinal,
@@ -1147,8 +1157,8 @@ const importarExcel = async (req, res) => {
           [
             empresaId,
             usuarioId,
-            fila.nombre,
-            fila.apellido,
+            nombreNormalizado,
+            apellidoNormalizado,
             tipoDocFinal,
             cedulaLimpia,
             sanitizeOptional(fila.fecha_nacimiento),
@@ -1159,7 +1169,7 @@ const importarExcel = async (req, res) => {
             sanitizeOptional(fila.sexo),
             telefonoSanitized,
             emailSanitized,
-            sanitizeOptional(fila.contacto_emergencia_nombre),
+            contactoNombreNormalizado,
             sanitizeOptional(fila.contacto_emergencia_celular),
             subcargoId,
             rolFinal
@@ -1183,8 +1193,8 @@ const importarExcel = async (req, res) => {
         if (passwordTemporalParaCorreo && emailSanitized) {
           correosPendientes.push({
             email: emailSanitized,
-            nombre: fila.nombre,
-            apellido: fila.apellido,
+            nombre: nombreNormalizado,
+            apellido: apellidoNormalizado,
             passwordTemporal: passwordTemporalParaCorreo
           });
         }

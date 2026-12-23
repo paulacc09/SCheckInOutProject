@@ -4,6 +4,7 @@ import api from "../../api/axios";
 import TopBar from "../../components/TopBar";
 import Modal from "../../components/Modal";
 import EmptyState from "../../components/EmptyState";
+import { normalizarOracion } from "../../utils/texto";
 
 const formatearFecha = (f) => {
   if (!f) return "—";
@@ -86,7 +87,7 @@ export default function Traspasos() {
         trabajador_id: tid,
         obra_origen_id: oid,
         obra_destino_id: did,
-        motivo: form.motivo?.trim() || undefined,
+        motivo: form.motivo?.trim() ? normalizarOracion(form.motivo) : undefined,
         fecha_traspaso: form.fecha_traspaso || undefined,
       });
       setOpenModal(false);
@@ -322,6 +323,7 @@ export default function Traspasos() {
               rows={3}
               value={form.motivo}
               onChange={(e) => setForm((f) => ({ ...f, motivo: e.target.value }))}
+              onBlur={(e) => setForm((f) => ({ ...f, motivo: normalizarOracion(e.target.value) }))}
               placeholder="Motivo del traspaso…"
             />
           </div>

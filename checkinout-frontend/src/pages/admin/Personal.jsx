@@ -17,6 +17,7 @@ import {
   extraerNombreArchivo,
   fechaHoyIso,
 } from "../../services/trabajadoresService";
+import { normalizarTitleCase, normalizarEmail } from "../../utils/texto";
 
 const DEFAULT_PAGE_SIZE = 20;
 
@@ -265,17 +266,26 @@ export default function Personal() {
     if (Object.keys(nuevosErrores).length > 0) return;
 
     setSaving(true);
+    const normalizedPayload = {
+      ...form,
+      nombre: normalizarTitleCase(form.nombre),
+      apellido: normalizarTitleCase(form.apellido),
+      contacto_emergencia_nombre: form.contacto_emergencia_nombre
+        ? normalizarTitleCase(form.contacto_emergencia_nombre)
+        : "",
+      email: form.email ? normalizarEmail(form.email) : "",
+    };
     try {
       if (editing) {
         const updatePayload = {
-          ...form,
+          ...normalizedPayload,
           estado: (form.estado || "activo").toLowerCase(),
         };
         await api.put(`/trabajadores/${editing.id}`, updatePayload);
         setOpenModal(false);
         await cargar();
       } else {
-        const { data: resp } = await api.post("/trabajadores", form);
+        const { data: resp } = await api.post("/trabajadores", normalizedPayload);
         const nuevoId = resp.data?.id || resp.id;
         setOpenModal(false);
         if (BIOMETRIA_HABILITADA) {
@@ -380,7 +390,7 @@ export default function Personal() {
   };
 
   const onCrearCargo = async () => {
-    const nombreLimpio = nuevoCargoNombre.trim();
+    const nombreLimpio = normalizarTitleCase(nuevoCargoNombre);
     if (nombreLimpio.length < 2 || nombreLimpio.length > 80) {
       setCargoError("El nombre del cargo debe tener entre 2 y 80 caracteres.");
       return;
@@ -650,12 +660,24 @@ export default function Personal() {
         <form onSubmit={onGuardar} className="grid grid-cols-1 sm:grid-cols-6 gap-4">
           <div className="sm:col-span-3">
             <label className="label">Nombres</label>
-            <input className="input" required value={form.nombre} onChange={(e) => onFieldChange("nombre", e.target.value)} />
+            <input
+              className="input"
+              required
+              value={form.nombre}
+              onChange={(e) => onFieldChange("nombre", e.target.value)}
+              onBlur={(e) => onFieldChange("nombre", normalizarTitleCase(e.target.value))}
+            />
             {errores.nombre && <p className="text-xs text-red-600 mt-1">{errores.nombre}</p>}
           </div>
           <div className="sm:col-span-3">
             <label className="label">Apellidos</label>
-            <input className="input" required value={form.apellido} onChange={(e) => onFieldChange("apellido", e.target.value)} />
+            <input
+              className="input"
+              required
+              value={form.apellido}
+              onChange={(e) => onFieldChange("apellido", e.target.value)}
+              onBlur={(e) => onFieldChange("apellido", normalizarTitleCase(e.target.value))}
+            />
             {errores.apellido && <p className="text-xs text-red-600 mt-1">{errores.apellido}</p>}
           </div>
           <div className="sm:col-span-3">
@@ -748,7 +770,13 @@ export default function Personal() {
           </div>
           <div className="sm:col-span-6">
             <label className="label">Correo</label>
-            <input type="email" className="input" value={form.email} onChange={(e) => onFieldChange("email", e.target.value)} />
+            <input
+              type="email"
+              className="input"
+              value={form.email}
+              onChange={(e) => onFieldChange("email", e.target.value)}
+              onBlur={(e) => onFieldChange("email", normalizarEmail(e.target.value))}
+            />
             {errores.email && <p className="text-xs text-red-600 mt-1">{errores.email}</p>}
           </div>
           <div className="sm:col-span-6 pt-2 border-t border-slate-100">
@@ -761,6 +789,9 @@ export default function Personal() {
               placeholder="Ej. María Pérez"
               value={form.contacto_emergencia_nombre}
               onChange={(e) => onFieldChange("contacto_emergencia_nombre", e.target.value)}
+              onBlur={(e) =>
+                onFieldChange("contacto_emergencia_nombre", normalizarTitleCase(e.target.value))
+              }
             />
             {errores.contacto_emergencia_nombre && (
               <p className="text-xs text-red-600 mt-1">{errores.contacto_emergencia_nombre}</p>
@@ -825,6 +856,7 @@ export default function Personal() {
                       setNuevoCargoNombre(e.target.value);
                       setCargoError("");
                     }}
+                    onBlur={(e) => setNuevoCargoNombre(normalizarTitleCase(e.target.value))}
                   />
                   <button
                     type="button"

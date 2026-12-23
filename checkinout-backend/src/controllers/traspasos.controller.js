@@ -1,5 +1,6 @@
 const db = require('../config/db');
 const { success, error } = require('../utils/response');
+const { normalizarOracion } = require('../utils/texto');
 
 const listar = async (req, res) => {
   try {
@@ -33,7 +34,9 @@ const crear = async (req, res) => {
   if (Number(obra_origen_id) === Number(obra_destino_id))
     return error(res, 'La obra origen y destino no pueden ser la misma');
   try {
-    const motivoFinal = motivo || observaciones || null;
+    const motivoNorm = motivo ? normalizarOracion(motivo) : null;
+    const observacionesNorm = observaciones ? normalizarOracion(observaciones) : null;
+    const motivoFinal = motivoNorm || observacionesNorm || null;
     const [result] = await db.query(
       `INSERT INTO traspasos 
        (empresa_id, trabajador_id, obra_origen_id, obra_destino_id, solicitado_por, motivo, observaciones, fecha_traspaso)
@@ -45,7 +48,7 @@ const crear = async (req, res) => {
         obra_destino_id,
         req.usuario.id,
         motivoFinal,
-        observaciones || null,
+        observacionesNorm || null,
         fecha_traspaso || null
       ]
     );
@@ -88,7 +91,7 @@ const actualizarEstado = async (req, res) => {
     }
 
     // 3. Actualizar estado del traspaso, usuario aprobador/resolutor y fecha_resolucion
-    const obsFinal = observaciones != null ? String(observaciones).trim() : traspaso.observaciones;
+    const obsFinal = observaciones != null ? (normalizarOracion(observaciones) || null) : traspaso.observaciones;
     await connection.query(
       `UPDATE traspasos 
        SET estado = ?, 

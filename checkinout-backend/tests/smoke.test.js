@@ -9,7 +9,13 @@ const jwt = require('jsonwebtoken');
 
 const app = require('../app');
 const { success, error } = require('../src/utils/response');
-const { runMigrations } = require('../src/config/migrate');
+const { runMigrations, normalizarTextosExistentes } = require('../src/config/migrate');
+const {
+  normalizarTitleCase,
+  normalizarOracion,
+  normalizarEmail,
+  normalizarCodigo
+} = require('../src/utils/texto');
 const ExcelJS = require('exceljs');
 const {
   PLANTILLA_COLUMNAS,
@@ -999,5 +1005,139 @@ describe('SCheckInOut Backend Smoke Tests', () => {
       hoyIso: '2026-06-20'
     });
     assert.equal(r3.notificacionesCreadas, 2);
+  });
+
+  test('texto.js normaliza Title Case en español (tildes, ñ, guiones, conectores, acrónimos) y Oracion sin deformar emails ni códigos', () => {
+    assert.equal(normalizarTitleCase('  rosa   violeta  '), 'Rosa Violeta');
+    assert.equal(normalizarTitleCase('VALTO'), 'Valto');
+    assert.equal(normalizarTitleCase('calle x'), 'Calle X');
+    assert.equal(normalizarTitleCase('bogota-pomelo'), 'Bogota-Pomelo');
+    assert.equal(normalizarTitleCase('JUAN DE LA CRUZ'), 'Juan de la Cruz');
+    assert.equal(normalizarTitleCase('de la rosa'), 'De la Rosa');
+    assert.equal(normalizarTitleCase('ñandú ÁLVAREZ del río'), 'Ñandú Álvarez del Río');
+    assert.equal(normalizarTitleCase('coordinador sst'), 'Coordinador SST');
+    assert.equal(normalizarTitleCase('constructora valto s.a.s.'), 'Constructora Valto S.A.S.');
+    assert.equal(normalizarTitleCase('afiliación eps y arl ltda'), 'Afiliación EPS y ARL LTDA');
+    assert.equal(normalizarTitleCase(null), null);
+    assert.equal(normalizarTitleCase(undefined), undefined);
+    assert.equal(normalizarTitleCase('   '), '');
+
+    assert.equal(
+      normalizarOracion('  trabajador llegó tarde.   entregó incapacidad de la EPS. '),
+      'Trabajador llegó tarde. Entregó incapacidad de la EPS.'
+    );
+    assert.equal(
+      normalizarOracion('revisión SST en Torre Norte. todo ok'),
+      'Revisión SST en Torre Norte. Todo ok'
+    );
+    assert.equal(normalizarOracion(null), null);
+    assert.equal(normalizarOracion(''), '');
+
+    assert.equal(normalizarEmail('  Admin.SST@Empresa.COM  '), 'admin.sst@empresa.com');
+    assert.equal(normalizarCodigo('  obra-001  '), 'OBRA-001');
+  });
+
+  test('normalizarTextosExistentes es idempotente y endpoints aplican Title Case, email en minúsculas y código en mayúsculas', async () => {
+    // 1. Saneamiento idempotente en migrate.js: solo ejecuta UPDATE cuando el texto cambia
+    const updatesEjecutados = [];
+    const mockDb = {
+      async query(sql, params) {
+        const s = String(sql);
+        if (s.startsWith('SELECT id,') && s.includes('FROM obras')) {
+          return [[
+            { id: 1, nombre: 'VALTO', ciudad: 'bogota-pomelo', direccion: 'calle x' },
+            { id: 2, nombre: 'Torre Norte', ciudad: 'Bogotá', direccion: 'Calle 100' }
+          ]];
+        }
+        if (s.startsWith('SELECT id,') && s.includes('FROM trabajadores')) {
+          return [[
+            { id: 5, nombre: 'JUAN', apellido: 'DE LA CRUZ', contacto_emergencia_nombre: 'maria de los angeles' }
+          ]];
+        }
+        if (s.startsWith('UPDATE ')) {
+          updatesEjecutados.push({ sql: s, params });
+          return [{ affectedRows: 1 }];
+        }
+        return [[]];
+      }
+    };
+    await normalizarTextosExistentes(mockDb);
+    assert.equal(updatesEjecutados.length, 2);
+    assert.deepEqual(updatesEjecutados[0].params, ['Valto', 'Bogota-Pomelo', 'Calle X', 1]);
+    assert.deepEqual(updatesEjecutados[1].params, ['Juan', 'De la Cruz', 'Maria de los Angeles', 5]);
+
+    // 2. POST /api/obras guarda código en MAYÚSCULAS y nombre/ciudad/dirección en Title Case
+    const token = jwt.sign(
+      { id: 1, rol: 'administrador', empresa_id: 1, email: 'admin@test.com' },
+      process.env.JWT_SECRET,
+      { expiresIn: '1h' }
+    );
+    const db = require('../src/config/db');
+    const origQuery = db.query.bind(db);
+    let capturedObraParams = null;
+    db.query = async (sql, params) => {
+      if (String(sql).includes('INSERT INTO obras')) {
+        capturedObraParams = params;
+        return [{ insertId: 42 }];
+      }
+      return [[]];
+    };
+    try {
+      const obraRes = await fetch(`${baseUrl}/api/obras`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          codigo: 'obra-009',
+          nombre: 'torre de la paz',
+          ciudad: 'bogota',
+          direccion: 'calle 10 sur'
+        })
+      });
+      assert.equal(obraRes.status, 201);
+      assert.equal(capturedObraParams[1], 'OBRA-009');
+      assert.equal(capturedObraParams[2], 'Torre de la Paz');
+      assert.equal(capturedObraParams[3], 'Bogota');
+      assert.equal(capturedObraParams[4], 'Calle 10 Sur');
+    } finally {
+      db.query = origQuery;
+    }
+
+    // 3. POST /api/trabajadores guarda nombres en Title Case y email en minúsculas
+    const origGetConn = db.getConnection.bind(db);
+    let capturedTrabParams = null;
+    db.getConnection = async () => ({
+      async beginTransaction() {},
+      async commit() {},
+      async rollback() {},
+      release() {},
+      async query(sql, params) {
+        if (String(sql).includes('INSERT INTO trabajadores')) {
+          capturedTrabParams = params;
+          return [{ insertId: 77 }];
+        }
+        return [[]];
+      }
+    });
+    try {
+      const trabRes = await fetch(`${baseUrl}/api/trabajadores`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          nombre: '  rosa   violeta ',
+          apellido: 'de la cruz',
+          cedula: '1020304099',
+          fecha_ingreso: '2025-02-01',
+          email: '  ROSA.Violeta@Empresa.COM ',
+          contacto_emergencia_nombre: 'JUAN DEL RIO'
+        })
+      });
+      assert.equal(trabRes.status, 201);
+      assert.equal(capturedTrabParams[2], 'Rosa Violeta');
+      assert.equal(capturedTrabParams[3], 'De la Cruz');
+      assert.equal(capturedTrabParams[13], 'rosa.violeta@empresa.com');
+      assert.equal(capturedTrabParams[14], 'Juan del Rio');
+    } finally {
+      db.getConnection = origGetConn;
+    }
   });
 });

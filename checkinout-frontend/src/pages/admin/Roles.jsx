@@ -8,6 +8,7 @@ import FlashBanner from "../../components/FlashBanner";
 import SortTh from "../../components/SortTh";
 import { useSortable } from "../../hooks/useSortable";
 import { paginate } from "../../services/pagination";
+import { normalizarTitleCase, normalizarEmail } from "../../utils/texto";
 
 const PAGE_SIZE = 10;
 
@@ -153,9 +154,9 @@ export default function Roles() {
     try {
       if (!editingId) {
         await api.post("/usuarios", {
-          nombre: form.nombre.trim(),
-          apellido: form.apellido.trim(),
-          email: form.email.trim(),
+          nombre: normalizarTitleCase(form.nombre),
+          apellido: normalizarTitleCase(form.apellido),
+          email: normalizarEmail(form.email),
           cedula: form.cedula.trim(),
           tipo_documento: form.tipo_documento,
           telefono: form.telefono.trim(),
@@ -165,8 +166,8 @@ export default function Roles() {
         setFlash({ type: "ok", message: "Usuario creado" });
       } else {
         const body = {
-          nombre: form.nombre.trim(),
-          apellido: form.apellido.trim(),
+          nombre: normalizarTitleCase(form.nombre),
+          apellido: normalizarTitleCase(form.apellido),
           cedula: form.cedula.trim(),
           tipo_documento: form.tipo_documento,
           telefono: form.telefono.trim(),
@@ -352,6 +353,7 @@ export default function Roles() {
               className="input"
               value={form.nombre}
               onChange={(ev) => setForm((f) => ({ ...f, nombre: ev.target.value }))}
+              onBlur={(ev) => setForm((f) => ({ ...f, nombre: normalizarTitleCase(ev.target.value) }))}
             />
             {formErr.nombre && <p className="text-xs text-red-600 mt-1">{formErr.nombre}</p>}
           </div>
@@ -361,6 +363,7 @@ export default function Roles() {
               className="input"
               value={form.apellido}
               onChange={(ev) => setForm((f) => ({ ...f, apellido: ev.target.value }))}
+              onBlur={(ev) => setForm((f) => ({ ...f, apellido: normalizarTitleCase(ev.target.value) }))}
             />
             {formErr.apellido && <p className="text-xs text-red-600 mt-1">{formErr.apellido}</p>}
           </div>
@@ -372,6 +375,7 @@ export default function Roles() {
               value={form.email}
               disabled={Boolean(editingId)}
               onChange={(ev) => setForm((f) => ({ ...f, email: ev.target.value }))}
+              onBlur={(ev) => setForm((f) => ({ ...f, email: normalizarEmail(ev.target.value) }))}
             />
             {formErr.email && <p className="text-xs text-red-600 mt-1">{formErr.email}</p>}
           </div>

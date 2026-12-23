@@ -11,6 +11,7 @@ import {
   Hash,
 } from "lucide-react";
 import api from "../api/axios";
+import { normalizarTitleCase, normalizarEmail } from "../utils/texto";
 
 const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const passwordRegex = /^(?=.*[A-Za-z])(?=.*\d).{8,}$/;
@@ -76,24 +77,25 @@ export default function RegistroEmpresa() {
     setErrores(e);
     if (Object.keys(e).length > 0) return;
 
-    const representante_legal = form.representante_legal.trim();
+    const representante_legal = normalizarTitleCase(form.representante_legal);
     const partes = representante_legal.split(/\s+/).filter(Boolean);
     const adminNombre = partes[0];
     const adminApellido = partes.slice(1).join(" ") || partes[0];
+    const correoNorm = normalizarEmail(form.correo);
 
     const payload = {
       empresa: {
-        nombre: form.nombre.trim(),
+        nombre: normalizarTitleCase(form.nombre),
         nit: form.nit.trim(),
         telefono: form.telefono.trim() || undefined,
-        email: form.correo.trim(),
-        direccion: form.direccion.trim() || undefined,
+        email: correoNorm,
+        direccion: form.direccion.trim() ? normalizarTitleCase(form.direccion) : undefined,
         representante_legal,
       },
       admin: {
         nombre: adminNombre,
         apellido: adminApellido,
-        email: form.correo.trim(),
+        email: correoNorm,
         password: form.clave,
         telefono: form.telefono.trim() || undefined,
       },
@@ -170,6 +172,7 @@ export default function RegistroEmpresa() {
                   className="input"
                   value={form.nombre}
                   onChange={(e) => onFieldChange("nombre", e.target.value)}
+                  onBlur={(e) => onFieldChange("nombre", normalizarTitleCase(e.target.value))}
                   placeholder="Razón social"
                 />
                 {errores.nombre && (
@@ -199,6 +202,9 @@ export default function RegistroEmpresa() {
                   className="input pl-9"
                   value={form.representante_legal}
                   onChange={(e) => onFieldChange("representante_legal", e.target.value)}
+                  onBlur={(e) =>
+                    onFieldChange("representante_legal", normalizarTitleCase(e.target.value))
+                  }
                   placeholder="Nombre completo"
                 />
               </div>
@@ -216,6 +222,7 @@ export default function RegistroEmpresa() {
                   className="input pl-9"
                   value={form.correo}
                   onChange={(e) => onFieldChange("correo", e.target.value)}
+                  onBlur={(e) => onFieldChange("correo", normalizarEmail(e.target.value))}
                   placeholder="correo@empresa.com"
                 />
               </div>
@@ -245,6 +252,7 @@ export default function RegistroEmpresa() {
                     className="input pl-9"
                     value={form.direccion}
                     onChange={(e) => onFieldChange("direccion", e.target.value)}
+                    onBlur={(e) => onFieldChange("direccion", normalizarTitleCase(e.target.value))}
                     placeholder="Dirección"
                   />
                 </div>

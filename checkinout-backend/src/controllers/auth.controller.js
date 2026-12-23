@@ -7,6 +7,7 @@ const { registrarAuditoria } = require('../utils/audit');
 const { sendMail } = require('../utils/mailer');
 const { crearNotificacion } = require('../utils/notificaciones');
 const { enviarCorreoCambioContrasena } = require('../utils/emails');
+const { normalizarTitleCase, normalizarEmail } = require('../utils/texto');
 
 const login = async (req, res) => {
   const { email, password } = req.body;
@@ -92,13 +93,16 @@ const login = async (req, res) => {
 
 const registro = async (req, res) => {
   const { nombre, apellido, email, password, cedula, telefono, rol, empresa_id } = req.body;
+  const nombreNorm = normalizarTitleCase(nombre);
+  const apellidoNorm = normalizarTitleCase(apellido);
+  const emailNorm = normalizarEmail(email);
 
-  if (!nombre || !apellido || !email || !password || !rol)
+  if (!nombreNorm || !apellidoNorm || !emailNorm || !password || !rol)
     return error(res, 'Faltan campos obligatorios');
 
   try {
     const [existe] = await pool.execute(
-      `SELECT id FROM usuarios WHERE email = ?`, [email]
+      `SELECT id FROM usuarios WHERE email = ?`, [emailNorm]
     );
 
     if (existe.length > 0)
@@ -109,10 +113,10 @@ const registro = async (req, res) => {
     const [result] = await pool.execute(
       `INSERT INTO usuarios (empresa_id, nombre, apellido, email, cedula, password_hash, rol, telefono)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      [empresa_id || null, nombre, apellido, email, cedula || null, hash, rol, telefono || null]
+      [empresa_id || null, nombreNorm, apellidoNorm, emailNorm, cedula || null, hash, rol, telefono || null]
     );
 
-    return success(res, { id: result.insertId, email, rol }, 201);
+    return success(res, { id: result.insertId, email: emailNorm, rol }, 201);
 
   } catch (err) {
     console.error(err);

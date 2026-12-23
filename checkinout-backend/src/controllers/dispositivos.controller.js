@@ -1,5 +1,6 @@
 const pool = require('../config/db');
 const { success, error } = require('../utils/response');
+const { normalizarTitleCase, normalizarCodigo } = require('../utils/texto');
 
 const getAll = async (req, res) => {
   const empresaId = req.usuario.empresa_id;
@@ -82,9 +83,10 @@ const create = async (req, res) => {
   }
 
   const { nombre, tipo, obra, pin, id: idBody } = req.body;
+  const nombreNorm = normalizarTitleCase(nombre || '');
 
   try {
-    let id = idBody != null && String(idBody).trim() !== '' ? String(idBody).trim() : null;
+    let id = idBody != null && String(idBody).trim() !== '' ? normalizarCodigo(idBody) : null;
     if (!id) {
       const [rows] = await pool.execute(
         'SELECT id FROM dispositivos WHERE empresa_id = ?',
@@ -116,7 +118,7 @@ const create = async (req, res) => {
     await pool.execute(
       `INSERT INTO dispositivos (id, empresa_id, nombre, tipo, obra_id, pin, estado, ultimo_acceso)
        VALUES (?, ?, ?, ?, ?, ?, 'Activo', NULL)`,
-      [id, empresaId, nombre, tipo, obra_id, pinVal]
+      [id, empresaId, nombreNorm, tipo, obra_id, pinVal]
     );
 
     const [created] = await pool.execute(
@@ -151,6 +153,7 @@ const update = async (req, res) => {
 
   const { id } = req.params;
   const { nombre, tipo, obra, pin } = req.body;
+  const nombreNorm = normalizarTitleCase(nombre || '');
 
   try {
     const obraStr = obra != null ? String(obra).trim() : '';
@@ -162,7 +165,7 @@ const update = async (req, res) => {
       `UPDATE dispositivos
        SET nombre = ?, tipo = ?, obra_id = ?, pin = ?
        WHERE id = ? AND empresa_id = ?`,
-      [nombre, tipo, obra_id, pinVal, id, empresaId]
+      [nombreNorm, tipo, obra_id, pinVal, id, empresaId]
     );
 
     if (!result.affectedRows) {

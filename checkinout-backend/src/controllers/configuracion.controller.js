@@ -1,5 +1,6 @@
 const pool = require('../config/db');
 const { success, error } = require('../utils/response');
+const { normalizarTitleCase, normalizarEmail } = require('../utils/texto');
 
 function formatTimeHHMM(val) {
   if (val == null || val === '') return null;
@@ -24,6 +25,8 @@ function rowToConfig(row) {
       nit: row.nit ?? '',
       correo: row.email ?? '',
       telefono: row.telefono ?? '',
+      direccion: row.direccion ?? '',
+      representante_legal: row.representante_legal ?? '',
     },
     horario: {
       inicio: formatTimeHHMM(row.horario_inicio),
@@ -41,7 +44,8 @@ function rowToConfig(row) {
 
 async function fetchConfigByEmpresaId(empresaId) {
   const [rows] = await pool.execute(
-    `SELECT nombre, nit, email, telefono, horario_inicio, horario_cierre,
+    `SELECT nombre, nit, email, telefono, direccion, representante_legal,
+            horario_inicio, horario_cierre,
             notif_ausencias, notif_dispositivos, notif_reportes, notif_novedades, notif_biometria
      FROM empresas WHERE id = ? LIMIT 1`,
     [empresaId]
@@ -73,10 +77,22 @@ const saveConfig = async (req, res) => {
 
   const { empresa = {}, horario = {}, notificaciones = {} } = req.body;
 
-  const nombre = empresa.nombre != null ? String(empresa.nombre) : '';
-  const nit = empresa.nit != null ? String(empresa.nit) : '';
-  const correo = empresa.correo != null ? String(empresa.correo) : '';
-  const telefono = empresa.telefono != null ? String(empresa.telefono) : '';
+  const nombre = empresa.nombre != null ? normalizarTitleCase(empresa.nombre) : '';
+  const nit = empresa.nit != null ? String(empresa.nit).trim() : '';
+  const correo = empresa.correo != null ? normalizarEmail(empresa.correo) : '';
+  const telefono = empresa.telefono != null ? String(empresa.telefono).trim() : '';
+  const tieneDireccion = Object.prototype.hasOwnProperty.call(empresa, 'direccion');
+  const direccion = tieneDireccion
+    ? (empresa.direccion != null && String(empresa.direccion).trim() !== ''
+        ? normalizarTitleCase(empresa.direccion)
+        : null)
+    : undefined;
+  const tieneRepLegal = Object.prototype.hasOwnProperty.call(empresa, 'representante_legal');
+  const representanteLegal = tieneRepLegal
+    ? (empresa.representante_legal != null && String(empresa.representante_legal).trim() !== ''
+        ? normalizarTitleCase(empresa.representante_legal)
+        : null)
+    : undefined;
 
   const horarioInicio =
     horario.inicio != null && String(horario.inicio).trim() !== ''
@@ -94,34 +110,45 @@ const saveConfig = async (req, res) => {
   const nb = notificaciones.biometria ? 1 : 0;
 
   try {
+    const setClauses = [
+      'nombre = ?',
+      'nit = ?',
+      'email = ?',
+      'telefono = ?',
+      'horario_inicio = ?',
+      'horario_cierre = ?',
+      'notif_ausencias = ?',
+      'notif_dispositivos = ?',
+      'notif_reportes = ?',
+      'notif_novedades = ?',
+      'notif_biometria = ?',
+    ];
+    const params = [
+      nombre,
+      nit,
+      correo,
+      telefono,
+      horarioInicio,
+      horarioCierre,
+      na,
+      nd,
+      nr,
+      nn,
+      nb,
+    ];
+    if (tieneDireccion) {
+      setClauses.push('direccion = ?');
+      params.push(direccion);
+    }
+    if (tieneRepLegal) {
+      setClauses.push('representante_legal = ?');
+      params.push(representanteLegal);
+    }
+    params.push(empresaId);
+
     const [result] = await pool.execute(
-      `UPDATE empresas SET
-        nombre = ?,
-        nit = ?,
-        email = ?,
-        telefono = ?,
-        horario_inicio = ?,
-        horario_cierre = ?,
-        notif_ausencias = ?,
-        notif_dispositivos = ?,
-        notif_reportes = ?,
-        notif_novedades = ?,
-        notif_biometria = ?
-       WHERE id = ?`,
-      [
-        nombre,
-        nit,
-        correo,
-        telefono,
-        horarioInicio,
-        horarioCierre,
-        na,
-        nd,
-        nr,
-        nn,
-        nb,
-        empresaId,
-      ]
+      `UPDATE empresas SET ${setClauses.join(', ')} WHERE id = ?`,
+      params
     );
 
     if (!result.affectedRows) {

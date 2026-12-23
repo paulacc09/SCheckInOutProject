@@ -9,6 +9,7 @@ import SortTh from "../../components/SortTh";
 import { useSortable } from "../../hooks/useSortable";
 import { paginate } from "../../services/pagination";
 import * as dispositivosService from "../../services/dispositivosService";
+import { normalizarTitleCase } from "../../utils/texto";
 
 const PAGE_SIZE = 10;
 
@@ -155,11 +156,11 @@ export default function Dispositivos() {
     if (!validar()) return;
     setSaving(true);
     const datos = {
-      nombre: form.nombre.trim(),
+      nombre: normalizarTitleCase(form.nombre),
       tipo,
       obra: form.obra || "Sin asignar",
       pin: form.pin,
-      id: editing ? undefined : form.idManual.trim() || undefined,
+      id: editing ? undefined : form.idManual.trim().toUpperCase() || undefined,
     };
     const res = editing
       ? await dispositivosService.update(editing.id, datos)
@@ -339,7 +340,13 @@ export default function Dispositivos() {
           </div>
           <div>
             <label className="label">Nombre / Descripción</label>
-            <input className="input" placeholder="El Tablet entrada obra" value={form.nombre} onChange={(e) => setForm((f) => ({ ...f, nombre: e.target.value }))} />
+            <input
+              className="input"
+              placeholder="Ej. Tablet Entrada Obra"
+              value={form.nombre}
+              onChange={(e) => setForm((f) => ({ ...f, nombre: e.target.value }))}
+              onBlur={(e) => setForm((f) => ({ ...f, nombre: normalizarTitleCase(e.target.value) }))}
+            />
             {formErr.nombre && <p className="text-xs text-red-600 mt-1">{formErr.nombre}</p>}
           </div>
           <div>

@@ -3,6 +3,7 @@ const { success, error } = require('../utils/response');
 const { crearNotificacion } = require('../utils/notificaciones');
 const { enviarCorreoNovedadRegistrada, enviarCorreoNovedadResuelta } = require('../utils/emails');
 const { obtenerNombreCompleto } = require('../utils/usuario');
+const { normalizarOracion } = require('../utils/texto');
 
 const TIPOS_NOVEDAD = [
   'accidente_laboral',
@@ -46,11 +47,12 @@ WHERE n.empresa_id = ?
 
 const crear = async (req, res) => {
   const { trabajador_id, obra_id, tipo, descripcion, fecha, soporte_url } = req.body;
+  const descripcionNorm = normalizarOracion(descripcion);
   if (
     trabajador_id === undefined ||
     trabajador_id === null ||
     !tipo ||
-    !descripcion ||
+    !descripcionNorm ||
     !fecha
   ) {
     return error(res, 'trabajador_id, tipo, descripción y fecha son requeridos', 400);
@@ -68,7 +70,7 @@ const crear = async (req, res) => {
         trabajador_id,
         req.usuario.id,
         tipo,
-        descripcion,
+        descripcionNorm,
         fecha,
         soporte_url || null,
       ]
@@ -128,13 +130,14 @@ const resolver = async (req, res) => {
   if (!['aprobada', 'rechazada'].includes(estado)) {
     return error(res, 'Estado inválido', 400);
   }
+  const observacionNorm = observacion_resolucion ? normalizarOracion(observacion_resolucion) : null;
   try {
     const [result] = await db.query(
       `UPDATE novedades SET estado=?, resuelto_por=?, fecha_resolucion=NOW(), observacion_resolucion=? WHERE id=? AND empresa_id=?`,
       [
         estado,
         req.usuario.id,
-        observacion_resolucion || null,
+        observacionNorm || null,
         req.params.id,
         req.usuario.empresa_id,
       ]
@@ -178,7 +181,7 @@ const resolver = async (req, res) => {
           nombreInspector: `${fila.nombre} ${fila.apellido}`,
           tipoNovedad: fila.tipo_novedad,
           estado,
-          observacion: observacion_resolucion || null,
+          observacion: observacionNorm || null,
         });
       }
     } catch (emailErr) {
@@ -195,6 +198,7 @@ const actualizarEstado = async (req, res) => {
   const { estado, observacion_resolucion } = req.body;
   const estadosValidos = ['abierta', 'en_gestion', 'cerrada'];
   if (!estadosValidos.includes(estado)) return error(res, 'estado inválido');
+  const observacionNorm = observacion_resolucion ? normalizarOracion(observacion_resolucion) : null;
   try {
     const [result] = await db.query(
       `UPDATE novedades 
@@ -203,7 +207,7 @@ const actualizarEstado = async (req, res) => {
            fecha_resolucion = NOW(),
            observacion_resolucion = ?
        WHERE id = ? AND empresa_id = ?`,
-      [estado, req.usuario.id, observacion_resolucion || null, req.params.id, req.usuario.empresa_id]
+      [estado, req.usuario.id, observacionNorm || null, req.params.id, req.usuario.empresa_id]
     );
     if (!result.affectedRows) return error(res, 'Novedad no encontrada', 404);
     return success(res, { mensaje: 'Estado actualizado' });
