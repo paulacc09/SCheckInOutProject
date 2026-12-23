@@ -3,6 +3,7 @@ const bcrypt = require('bcryptjs');
 const db = require('../config/db');
 const { success, error } = require('../utils/response');
 const { crearNotificacion } = require('../utils/notificaciones');
+const { registrarAuditoria } = require('../utils/audit');
 const { obtenerNombreCompleto } = require('../utils/usuario');
 const { enviarCorreoBienvenida } = require('../utils/emails');
 const {
@@ -1231,12 +1232,134 @@ const importarExcel = async (req, res) => {
   }
 };
 
+const eliminar = async (req, res) => {
+  if (req.usuario?.rol !== 'administrador') {
+    return error(res, 'Solo el administrador puede eliminar trabajadores.', 403);
+  }
+
+  const empresaId = req.usuario.empresa_id;
+  const trabajadorId = Number(req.params.id);
+  if (!Number.isInteger(trabajadorId) || trabajadorId <= 0) {
+    return error(res, 'ID de trabajador inválido.', 400);
+  }
+
+  let conn;
+  try {
+    conn = await db.getConnection();
+    await conn.beginTransaction();
+
+    const [rows] = await conn.query(
+      `SELECT id, nombre, apellido, cedula, usuario_id
+       FROM trabajadores
+       WHERE id = ? AND empresa_id = ?
+       FOR UPDATE`,
+      [trabajadorId, empresaId]
+    );
+    if (!rows.length) {
+      await conn.rollback();
+      return error(res, 'Trabajador no encontrado', 404);
+    }
+
+    const trab = rows[0];
+    if (trab.usuario_id && Number(trab.usuario_id) === Number(req.usuario.id)) {
+      await conn.rollback();
+      return error(res, 'No puedes eliminar tu propio registro de administrador.', 400);
+    }
+
+    // 1. Limpiar tablas hijas referenciando al trabajador en orden seguro
+    try {
+      await conn.query(
+        `DELETE FROM alertas_vencimiento_sst WHERE trabajador_id = ? AND empresa_id = ?`,
+        [trabajadorId, empresaId]
+      );
+    } catch (alertaErr) {
+      if (alertaErr.code !== 'ER_NO_SUCH_TABLE') throw alertaErr;
+    }
+
+    await conn.query(
+      `DELETE FROM registros_asistencia WHERE trabajador_id = ?`,
+      [trabajadorId]
+    );
+    await conn.query(
+      `DELETE FROM documentos_trabajador WHERE trabajador_id = ? AND empresa_id = ?`,
+      [trabajadorId, empresaId]
+    );
+    await conn.query(
+      `DELETE FROM novedades WHERE trabajador_id = ? AND empresa_id = ?`,
+      [trabajadorId, empresaId]
+    );
+    await conn.query(
+      `DELETE FROM traspasos WHERE trabajador_id = ? AND empresa_id = ?`,
+      [trabajadorId, empresaId]
+    );
+    await conn.query(
+      `DELETE FROM asignaciones WHERE trabajador_id = ?`,
+      [trabajadorId]
+    );
+
+    // 2. Eliminar registro del trabajador
+    const [delRes] = await conn.query(
+      `DELETE FROM trabajadores WHERE id = ? AND empresa_id = ?`,
+      [trabajadorId, empresaId]
+    );
+    if (!delRes.affectedRows) {
+      await conn.rollback();
+      return error(res, 'Trabajador no encontrado', 404);
+    }
+
+    // 3. Si tenía cuenta de usuario vinculada, eliminarla o desactivarla si tiene historial referenciado
+    if (trab.usuario_id) {
+      try {
+        await conn.query(
+          `DELETE FROM usuarios WHERE id = ? AND empresa_id = ?`,
+          [trab.usuario_id, empresaId]
+        );
+      } catch (delUserErr) {
+        if (delUserErr.code === 'ER_ROW_IS_REFERENCED_2') {
+          await conn.query(
+            `UPDATE usuarios SET estado = 'inactivo', obra_id = NULL WHERE id = ? AND empresa_id = ?`,
+            [trab.usuario_id, empresaId]
+          );
+        } else {
+          throw delUserErr;
+        }
+      }
+    }
+
+    await conn.commit();
+
+    if (process.env.SKIP_DB_INIT_CHECK !== 'true') {
+      registrarAuditoria({
+        usuario_id: req.usuario.id,
+        entidad: 'trabajadores',
+        accion: 'ELIMINAR',
+        descripcion: `Trabajador eliminado: ${trab.nombre} ${trab.apellido} (CC ${trab.cedula})`,
+        ip: req.ip
+      }).catch(() => {});
+    }
+
+    return success(res, {
+      id: trab.id,
+      cedula: trab.cedula,
+      mensaje: `Trabajador "${trab.nombre} ${trab.apellido}" eliminado correctamente`
+    });
+  } catch (err) {
+    if (conn) {
+      await conn.rollback().catch(() => {});
+    }
+    return error(res, err.message, 500);
+  } finally {
+    if (conn) conn.release();
+  }
+};
+
 module.exports = {
   listar,
   obtener,
   crear,
   actualizar,
   cambiarEstado,
+  eliminar,
   buscarPorCedula,
   guardarDescriptor,
   identificarPorDescriptor,

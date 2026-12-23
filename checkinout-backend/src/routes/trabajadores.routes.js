@@ -6,6 +6,7 @@ const {
   crear,
   actualizar,
   cambiarEstado,
+  eliminar,
   buscarPorCedula,
   guardarDescriptor,
   identificarPorDescriptor,
@@ -51,5 +52,6 @@ router.post('/', crear);
 router.put('/:id', actualizar);
 router.patch('/:id/estado', cambiarEstado);
 router.patch('/:id/descriptor', guardarDescriptor);
+router.delete('/:id', eliminar);
 
 module.exports = router;

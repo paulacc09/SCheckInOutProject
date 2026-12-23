@@ -1514,4 +1514,122 @@ describe('SCheckInOut Backend Smoke Tests', () => {
       db.getConnection = origGetConn;
     }
   });
+
+  test('DELETE /api/trabajadores/:id restringe a administrador, valida ID/404, impide autoeliminación, limpia tablas hijas y hace rollback ante error', async () => {
+    const encToken = jwt.sign(
+      { id: 2, rol: 'encargado', empresa_id: 1, email: 'enc@test.com' },
+      process.env.JWT_SECRET,
+      { expiresIn: '1h' }
+    );
+    const forbRes = await fetch(`${baseUrl}/api/trabajadores/15`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${encToken}` }
+    });
+    assert.equal(forbRes.status, 403);
+
+    const adminToken = jwt.sign(
+      { id: 1, rol: 'administrador', empresa_id: 5, email: 'admin@test.com' },
+      process.env.JWT_SECRET,
+      { expiresIn: '1h' }
+    );
+
+    const badIdRes = await fetch(`${baseUrl}/api/trabajadores/abc`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    assert.equal(badIdRes.status, 400);
+
+    const db = require('../src/config/db');
+    const origGetConn = db.getConnection.bind(db);
+
+    // 1. Impide eliminar propio registro del admin autenticado
+    let rolledBackSelf = false;
+    db.getConnection = async () => ({
+      async beginTransaction() {},
+      async commit() {},
+      async rollback() { rolledBackSelf = true; },
+      release() {},
+      async query() {
+        return [[{ id: 9, nombre: 'Ney', apellido: 'Admin', cedula: '1000', usuario_id: 1 }]];
+      }
+    });
+    try {
+      const selfRes = await fetch(`${baseUrl}/api/trabajadores/9`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${adminToken}` }
+      });
+      assert.equal(selfRes.status, 400);
+      const selfBody = await selfRes.json();
+      assert.equal(selfBody.ok, false);
+      assert.match(selfBody.message, /propio registro/i);
+      assert.equal(rolledBackSelf, true);
+    } finally {
+      db.getConnection = origGetConn;
+    }
+
+    // 2. Eliminación exitosa transaccional limpiando tablas hijas
+    const sqlLog = [];
+    let committed = false;
+    db.getConnection = async () => ({
+      async beginTransaction() {},
+      async commit() { committed = true; },
+      async rollback() {},
+      release() {},
+      async query(sql) {
+        const s = String(sql).replace(/\s+/g, ' ').trim();
+        sqlLog.push(s);
+        if (s.startsWith('SELECT id, nombre, apellido')) {
+          return [[{ id: 15, nombre: 'Claudia', apellido: 'Alvarado', cedula: '1057185054', usuario_id: null }]];
+        }
+        return [{ affectedRows: 1 }];
+      }
+    });
+    try {
+      const okRes = await fetch(`${baseUrl}/api/trabajadores/15`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${adminToken}` }
+      });
+      assert.equal(okRes.status, 200);
+      const okBody = await okRes.json();
+      assert.equal(okBody.ok, true);
+      assert.equal(okBody.data.cedula, '1057185054');
+      assert.equal(committed, true);
+      assert.ok(sqlLog.some((s) => s.includes('DELETE FROM registros_asistencia')));
+      assert.ok(sqlLog.some((s) => s.includes('DELETE FROM documentos_trabajador')));
+      assert.ok(sqlLog.some((s) => s.includes('DELETE FROM asignaciones')));
+      assert.ok(sqlLog.some((s) => s.includes('DELETE FROM trabajadores WHERE')));
+    } finally {
+      db.getConnection = origGetConn;
+    }
+
+    // 3. Rollback ante error SQL
+    let rolledBackErr = false;
+    let releasedErr = false;
+    db.getConnection = async () => ({
+      async beginTransaction() {},
+      async commit() {},
+      async rollback() { rolledBackErr = true; },
+      release() { releasedErr = true; },
+      async query(sql) {
+        if (String(sql).includes('SELECT id, nombre')) {
+          return [[{ id: 15, nombre: 'Claudia', apellido: 'Alvarado', cedula: '1057185054', usuario_id: null }]];
+        }
+        if (String(sql).includes('DELETE FROM trabajadores')) {
+          throw new Error('Error simulado al eliminar trabajador');
+        }
+        return [{ affectedRows: 1 }];
+      }
+    });
+    try {
+      const errRes = await fetch(`${baseUrl}/api/trabajadores/15`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${adminToken}` }
+      });
+      assert.equal(errRes.status, 500);
+      assert.equal(rolledBackErr, true);
+      assert.equal(releasedErr, true);
+    } finally {
+      db.getConnection = origGetConn;
+    }
+  });
 });

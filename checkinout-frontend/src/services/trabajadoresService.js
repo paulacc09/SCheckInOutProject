@@ -11,6 +11,10 @@ export function exportarExcel(params = {}) {
   });
 }
 
+export function eliminarTrabajador(id) {
+  return api.delete(`/trabajadores/${encodeURIComponent(Number(id))}`);
+}
+
 export function fechaHoyIso() {
   try {
     return new Intl.DateTimeFormat("en-CA", {

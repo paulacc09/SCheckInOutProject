@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
-import { Plus, Search, Loader2, Pencil, AlertCircle, Eye, Download, Upload, FileSpreadsheet } from "lucide-react";
+import { Plus, Search, Loader2, Pencil, AlertCircle, Eye, Download, Upload, FileSpreadsheet, Trash2 } from "lucide-react";
 import api from "../../api/axios";
 import TopBar from "../../components/TopBar";
 import Modal from "../../components/Modal";
+import ConfirmDeleteModal from "../../components/ConfirmDeleteModal";
+import FlashBanner from "../../components/FlashBanner";
 import EmptyState from "../../components/EmptyState";
 import CamaraFacial from "../../components/CamaraFacial";
 import { BIOMETRIA_HABILITADA } from "../../config/features";
@@ -13,6 +15,7 @@ import { paginate } from "../../services/pagination";
 import {
   descargarPlantilla,
   exportarExcel,
+  eliminarTrabajador,
   extraerMensajeErrorBlob,
   extraerNombreArchivo,
   fechaHoyIso,
@@ -85,6 +88,9 @@ export default function Personal() {
   const [nuevoCargoNombre, setNuevoCargoNombre] = useState("");
   const [guardandoCargo, setGuardandoCargo] = useState(false);
   const [cargoError, setCargoError] = useState("");
+  const [flash, setFlash] = useState(null);
+  const [trabajadorAEliminar, setTrabajadorAEliminar] = useState(null);
+  const [eliminando, setEliminando] = useState(false);
 
   const maxFechaNacimiento = useMemo(() => {
     const d = new Date();
@@ -430,6 +436,44 @@ export default function Personal() {
     setOpenImportModal(true);
   };
 
+  const confirmarEliminarTrabajador = async () => {
+    if (!trabajadorAEliminar) return;
+    setEliminando(true);
+    setFlash(null);
+    try {
+      const { data } = await eliminarTrabajador(trabajadorAEliminar.id);
+      if (data?.ok === false) {
+        setFlash({
+          type: "error",
+          message: data.message || data.mensaje || "No se pudo eliminar el trabajador",
+        });
+        return;
+      }
+      const nombreCompleto = `${trabajadorAEliminar.nombre || ""} ${trabajadorAEliminar.apellido || ""}`.trim();
+      const eraUltimoEnPagina = filas.length === 1 && safePage > 1;
+      setTrabajadorAEliminar(null);
+      if (eraUltimoEnPagina) {
+        setPage(safePage - 1);
+      }
+      await cargar();
+      setFlash({
+        type: "ok",
+        message: data?.data?.mensaje || `Trabajador "${nombreCompleto}" eliminado correctamente`,
+      });
+    } catch (err) {
+      setFlash({
+        type: "error",
+        message:
+          err.response?.data?.message ||
+          err.response?.data?.mensaje ||
+          err.message ||
+          "No se pudo eliminar el trabajador",
+      });
+    } finally {
+      setEliminando(false);
+    }
+  };
+
   const onImportarExcel = async (e) => {
     e.preventDefault();
     if (!archivoExcel) {
@@ -513,6 +557,13 @@ export default function Personal() {
         }
       />
       <div className="p-6 space-y-4">
+        {flash && (
+          <FlashBanner
+            type={flash.type === "error" ? "error" : "ok"}
+            message={flash.message}
+            onClose={() => setFlash(null)}
+          />
+        )}
         <div className="card card-body flex flex-col sm:flex-row gap-3">
           <div className="relative flex-1">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
@@ -619,11 +670,20 @@ export default function Personal() {
                       </td>
                       <td>
                         <div className="flex items-center gap-1">
-                          <button onClick={() => setViewing(t)} className="p-1.5 rounded-lg hover:bg-slate-100" title="Ver ficha">
+                          <button onClick={() => setViewing(t)} className="p-1.5 rounded-lg hover:bg-slate-100" title="Ver ficha" aria-label="Ver ficha">
                             <Eye className="w-4 h-4 text-slate-600" />
                           </button>
-                          <button onClick={() => abrirEditar(t)} className="p-1.5 rounded-lg hover:bg-slate-100" title="Editar">
+                          <button onClick={() => abrirEditar(t)} className="p-1.5 rounded-lg hover:bg-slate-100" title="Editar" aria-label="Editar trabajador">
                             <Pencil className="w-4 h-4 text-slate-600" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setTrabajadorAEliminar(t)}
+                            className="p-1.5 rounded-lg hover:bg-red-50 text-red-600"
+                            title="Eliminar trabajador"
+                            aria-label={`Eliminar trabajador ${t.nombre} ${t.apellido}`}
+                          >
+                            <Trash2 className="w-4 h-4" />
                           </button>
                         </div>
                       </td>
@@ -1042,6 +1102,31 @@ export default function Personal() {
           )}
         </form>
       </Modal>
+
+      <ConfirmDeleteModal
+        open={Boolean(trabajadorAEliminar)}
+        onClose={() => setTrabajadorAEliminar(null)}
+        onConfirm={confirmarEliminarTrabajador}
+        loading={eliminando}
+        title="Eliminar trabajador"
+        itemTitle={
+          trabajadorAEliminar
+            ? `${trabajadorAEliminar.nombre} ${trabajadorAEliminar.apellido} — ${trabajadorAEliminar.tipo_documento || "CC"} ${trabajadorAEliminar.cedula}`
+            : ""
+        }
+        description="Esta acción no se puede deshacer. Se eliminará el trabajador junto con sus registros asociados (asignaciones, asistencias, documentos, novedades y traspasos)."
+        highlightWarning={
+          trabajadorAEliminar?.usuario_id ? (
+            <>
+              Este trabajador tiene acceso al sistema con rol{" "}
+              <strong>{etiquetaRolSistema(trabajadorAEliminar.rol_sistema)}</strong>. Al eliminarlo también se revocará su cuenta de usuario vinculada.
+            </>
+          ) : null
+        }
+        secondaryNote="Las obras y los demás trabajadores de la empresa no se verán afectados."
+        confirmLabel="Eliminar trabajador"
+        loadingLabel="Eliminando..."
+      />
 
       {BIOMETRIA_HABILITADA && mostrarBiometrico && (
         <div className="fixed inset-0 bg-black/70 z-50 flex items-center justify-center p-4">
