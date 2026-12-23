@@ -67,7 +67,8 @@ export default function Personal() {
     nombre: "", apellido: "", cedula: "", telefono: "",
     email: "", contacto_emergencia_nombre: "", contacto_emergencia_celular: "",
     subcargo_id: "", rol_sistema: "trabajador", password: "", estado: "activo",
-    tipo_documento: "CC", fecha_nacimiento: "", fecha_ingreso: "", fecha_retiro: "", sexo: "", obra_id: "",
+    tipo_documento: "CC", fecha_nacimiento: "", fecha_ingreso: "", fecha_retiro: "",
+    fecha_examen_ingreso: "", fecha_curso_alturas: "", sexo: "", obra_id: "",
   });
   const [mostrarBiometrico, setMostrarBiometrico] = useState(false);
   const [trabajadorNuevoId, setTrabajadorNuevoId] = useState(null);
@@ -161,6 +162,15 @@ export default function Personal() {
     if (fechaRetiroLimpia && fechaIngresoLimpia && fechaRetiroLimpia < fechaIngresoLimpia) {
       nuevosErrores.fecha_retiro = "La fecha de retiro debe ser igual o posterior a la fecha de ingreso.";
     }
+    const fechaIsoRegex = /^\d{4}-\d{2}-\d{2}$/;
+    const fechaExamenLimpia = (form.fecha_examen_ingreso || "").trim();
+    const fechaAlturasLimpia = (form.fecha_curso_alturas || "").trim();
+    if (fechaExamenLimpia && !fechaIsoRegex.test(fechaExamenLimpia)) {
+      nuevosErrores.fecha_examen_ingreso = "La fecha de examen de ingreso debe tener formato YYYY-MM-DD.";
+    }
+    if (fechaAlturasLimpia && !fechaIsoRegex.test(fechaAlturasLimpia)) {
+      nuevosErrores.fecha_curso_alturas = "La fecha de curso de alturas debe tener formato YYYY-MM-DD.";
+    }
 
     return nuevosErrores;
   };
@@ -217,7 +227,8 @@ export default function Personal() {
       nombre: "", apellido: "", cedula: "", telefono: "", email: "",
       contacto_emergencia_nombre: "", contacto_emergencia_celular: "",
       subcargo_id: "", rol_sistema: "trabajador", password: "", estado: "activo", tipo_documento: "CC",
-      fecha_nacimiento: "", fecha_ingreso: "", fecha_retiro: "", sexo: "", obra_id: "",
+      fecha_nacimiento: "", fecha_ingreso: "", fecha_retiro: "",
+      fecha_examen_ingreso: "", fecha_curso_alturas: "", sexo: "", obra_id: "",
     });
     setOpenModal(true);
   };
@@ -239,6 +250,8 @@ export default function Personal() {
       fecha_nacimiento: t.fecha_nacimiento ? String(t.fecha_nacimiento).slice(0, 10) : "",
       fecha_ingreso: t.fecha_ingreso ? String(t.fecha_ingreso).slice(0, 10) : "",
       fecha_retiro: t.fecha_retiro ? String(t.fecha_retiro).slice(0, 10) : "",
+      fecha_examen_ingreso: t.fecha_examen_ingreso ? String(t.fecha_examen_ingreso).slice(0, 10) : "",
+      fecha_curso_alturas: t.fecha_curso_alturas ? String(t.fecha_curso_alturas).slice(0, 10) : "",
       sexo: t.sexo || "",
       obra_id: t.obra_id || "",
     });
@@ -683,6 +696,30 @@ export default function Personal() {
             />
             {errores.fecha_retiro && <p className="text-xs text-red-600 mt-1">{errores.fecha_retiro}</p>}
           </div>
+          <div className="sm:col-span-3">
+            <label className="label">Fecha examen de ingreso (opcional)</label>
+            <input
+              type="date"
+              className="input"
+              value={form.fecha_examen_ingreso}
+              onChange={(e) => onFieldChange("fecha_examen_ingreso", e.target.value)}
+            />
+            {errores.fecha_examen_ingreso && (
+              <p className="text-xs text-red-600 mt-1">{errores.fecha_examen_ingreso}</p>
+            )}
+          </div>
+          <div className="sm:col-span-3">
+            <label className="label">Fecha curso de alturas (opcional)</label>
+            <input
+              type="date"
+              className="input"
+              value={form.fecha_curso_alturas}
+              onChange={(e) => onFieldChange("fecha_curso_alturas", e.target.value)}
+            />
+            {errores.fecha_curso_alturas && (
+              <p className="text-xs text-red-600 mt-1">{errores.fecha_curso_alturas}</p>
+            )}
+          </div>
           <div className="sm:col-span-2">
             <label className="label">Teléfono</label>
             <input className="input" value={form.telefono} onChange={(e) => onFieldChange("telefono", e.target.value)} />
@@ -862,6 +899,8 @@ export default function Personal() {
               <div><span className="text-slate-500 block text-xs">Sexo</span><span>{viewing.sexo || "—"}</span></div>
               <div><span className="text-slate-500 block text-xs">Fecha de ingreso</span><span>{viewing.fecha_ingreso ? String(viewing.fecha_ingreso).slice(0, 10) : "—"}</span></div>
               <div><span className="text-slate-500 block text-xs">Fecha de retiro</span><span>{viewing.fecha_retiro ? String(viewing.fecha_retiro).slice(0, 10) : "—"}</span></div>
+              <div><span className="text-slate-500 block text-xs">Fecha examen de ingreso</span><span>{viewing.fecha_examen_ingreso ? String(viewing.fecha_examen_ingreso).slice(0, 10) : "No registrada"}</span></div>
+              <div><span className="text-slate-500 block text-xs">Fecha curso de alturas</span><span>{viewing.fecha_curso_alturas ? String(viewing.fecha_curso_alturas).slice(0, 10) : "No registrada"}</span></div>
             </div>
             <div className="pt-3 border-t border-slate-100">
               <p className="text-xs font-semibold uppercase tracking-wide text-slate-500 mb-2">Contacto de emergencia</p>
@@ -904,7 +943,7 @@ export default function Personal() {
           <div className="rounded-lg bg-slate-50 border border-slate-200 p-3 text-xs text-slate-600 flex items-start gap-2">
             <FileSpreadsheet className="w-4 h-4 text-primary shrink-0 mt-0.5" />
             <div>
-              Usa únicamente la plantilla oficial (<strong>Descargar Plantilla</strong>). Debe conservar exactamente sus 15 columnas; si faltan o sobran columnas, el archivo será rechazado.
+              Usa únicamente la plantilla oficial (<strong>Descargar Plantilla</strong>). Debe conservar sus 17 columnas oficiales (también compatible con la plantilla anterior de 15 columnas); si faltan o sobran columnas, el archivo será rechazado.
             </div>
           </div>
 

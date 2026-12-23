@@ -11,7 +11,7 @@ const hasColumn = async (executor, tableName, columnName) => {
 };
 
 /**
- * Ejecuta de forma idempotente las migraciones 001, 002 y 003.
+ * Ejecuta de forma idempotente las migraciones 001 a 006.
  * Acepta un pool o conexión compatible con mysql2/promise (`.query()`).
  */
 async function runMigrations(executor) {
@@ -97,6 +97,20 @@ async function runMigrations(executor) {
     );
   }
 
+  if (!(await hasColumn(executor, 'trabajadores', 'fecha_examen_ingreso'))) {
+    await executor.query(
+      `ALTER TABLE trabajadores
+       ADD COLUMN fecha_examen_ingreso DATE NULL AFTER fecha_retiro`
+    );
+  }
+
+  if (!(await hasColumn(executor, 'trabajadores', 'fecha_curso_alturas'))) {
+    await executor.query(
+      `ALTER TABLE trabajadores
+       ADD COLUMN fecha_curso_alturas DATE NULL AFTER fecha_examen_ingreso`
+    );
+  }
+
   // Sincronizar usuarios existentes hacia trabajadores (idempotente)
   await executor.query(`
     UPDATE trabajadores t
@@ -124,7 +138,7 @@ async function runMigrations(executor) {
 async function runCli() {
   const pool = require('./db');
   await runMigrations(pool);
-  console.log('✅ Migraciones 001, 002 y 003 verificadas/aplicadas');
+  console.log('✅ Migraciones 001 a 006 verificadas/aplicadas');
   await pool.end();
 }
 

@@ -1,5 +1,23 @@
 const ExcelJS = require('exceljs');
 
+const PLANTILLA_COLUMNAS_LEGACY = [
+  'nombre',
+  'apellido',
+  'tipo_documento',
+  'cedula',
+  'fecha_nacimiento',
+  'fecha_ingreso',
+  'fecha_retiro',
+  'sexo',
+  'telefono',
+  'email',
+  'contacto_emergencia_nombre',
+  'contacto_emergencia_celular',
+  'rol',
+  'cargo',
+  'obra'
+];
+
 const PLANTILLA_COLUMNAS = [
   'nombre',
   'apellido',
@@ -8,6 +26,8 @@ const PLANTILLA_COLUMNAS = [
   'fecha_nacimiento',
   'fecha_ingreso',
   'fecha_retiro',
+  'fecha_examen_ingreso',
+  'fecha_curso_alturas',
   'sexo',
   'telefono',
   'email',
@@ -26,6 +46,8 @@ const FILA_EJEMPLO = [
   '1992-05-14',
   '2025-02-01',
   '',
+  '2025-01-25',
+  '2024-11-10',
   'M',
   '3001234567',
   'juan.perez@empresa.com',
@@ -44,6 +66,8 @@ const INSTRUCCIONES_FILAS = [
   ['fecha_nacimiento', 'No', 'Formato YYYY-MM-DD (mayor de 18 años)', '1992-05-14'],
   ['fecha_ingreso', 'Sí', 'Formato YYYY-MM-DD', '2025-02-01'],
   ['fecha_retiro', 'No', 'Formato YYYY-MM-DD (opcional; >= fecha_ingreso)', ''],
+  ['fecha_examen_ingreso', 'No', 'Formato YYYY-MM-DD (opcional)', '2025-01-25'],
+  ['fecha_curso_alturas', 'No', 'Formato YYYY-MM-DD (opcional)', '2024-11-10'],
   ['sexo', 'No', 'M, F u Otro', 'M'],
   ['telefono', 'No', 'Solo números (7 a 15 dígitos)', '3001234567'],
   ['email', 'Sí para encargado/inspector_sst/administrador', 'Correo electrónico válido', 'juan.perez@empresa.com'],
@@ -114,6 +138,8 @@ function mapearFilaExportacion(t) {
     formatearFechaIso(t?.fecha_nacimiento),
     formatearFechaIso(t?.fecha_ingreso),
     formatearFechaIso(t?.fecha_retiro),
+    formatearFechaIso(t?.fecha_examen_ingreso),
+    formatearFechaIso(t?.fecha_curso_alturas),
     valorTexto(t?.sexo),
     valorTexto(t?.telefono),
     valorTexto(t?.email),
@@ -217,35 +243,41 @@ async function parsearYValidarPlantilla(buffer) {
 
   const headerRow = sheet.getRow(1);
   const headers = [];
-  const maxCol = Math.max(headerRow.cellCount, PLANTILLA_COLUMNAS.length);
+  const maxCol = Math.max(headerRow.cellCount, PLANTILLA_COLUMNAS_LEGACY.length);
   for (let i = 1; i <= maxCol; i++) {
-    const val = normalizarCelda(headerRow.getCell(i).value);
-    if (val !== '' || i <= PLANTILLA_COLUMNAS.length) {
-      headers.push(val);
-    }
+    headers.push(normalizarCelda(headerRow.getCell(i).value));
   }
-  // Recortar celdas vacías al final si no exceden
-  while (headers.length > PLANTILLA_COLUMNAS.length && headers[headers.length - 1] === '') {
+  while (headers.length > 0 && headers[headers.length - 1] === '') {
     headers.pop();
   }
 
-  const estructuraExacta =
+  const coincideOficial =
     headers.length === PLANTILLA_COLUMNAS.length &&
     PLANTILLA_COLUMNAS.every((col, idx) => headers[idx] === col);
 
-  if (!estructuraExacta) {
+  const coincideLegacy =
+    headers.length === PLANTILLA_COLUMNAS_LEGACY.length &&
+    PLANTILLA_COLUMNAS_LEGACY.every((col, idx) => headers[idx] === col);
+
+  if (!coincideOficial && !coincideLegacy) {
     return {
       ok: false,
       message: `Estructura de plantilla inválida. Se requieren exactamente las ${PLANTILLA_COLUMNAS.length} columnas oficiales en orden: ${PLANTILLA_COLUMNAS.join(', ')}.`
     };
   }
 
+  const columnasActivas = coincideOficial ? PLANTILLA_COLUMNAS : PLANTILLA_COLUMNAS_LEGACY;
+
   const filas = [];
   sheet.eachRow({ includeEmpty: false }, (row, rowNumber) => {
     if (rowNumber === 1) return;
-    const obj = { _fila: rowNumber };
+    const obj = {
+      _fila: rowNumber,
+      fecha_examen_ingreso: '',
+      fecha_curso_alturas: ''
+    };
     let tieneDatos = false;
-    PLANTILLA_COLUMNAS.forEach((col, idx) => {
+    columnasActivas.forEach((col, idx) => {
       const val = normalizarCelda(row.getCell(idx + 1).value);
       if (val !== '') tieneDatos = true;
       obj[col] = val;
@@ -267,6 +299,7 @@ async function parsearYValidarPlantilla(buffer) {
 
 module.exports = {
   PLANTILLA_COLUMNAS,
+  PLANTILLA_COLUMNAS_LEGACY,
   construirPlantillaWorkbook,
   generarExcelTrabajadores,
   parsearYValidarPlantilla

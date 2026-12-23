@@ -13,6 +13,7 @@ const { runMigrations } = require('../src/config/migrate');
 const ExcelJS = require('exceljs');
 const {
   PLANTILLA_COLUMNAS,
+  PLANTILLA_COLUMNAS_LEGACY,
   construirPlantillaWorkbook,
   generarExcelTrabajadores,
   parsearYValidarPlantilla
@@ -194,6 +195,8 @@ describe('SCheckInOut Backend Smoke Tests', () => {
     assert.ok(executed.some((s) => s.includes('CREATE TABLE IF NOT EXISTS traspasos')));
     assert.ok(executed.some((s) => s.includes('ADD COLUMN contacto_emergencia_nombre')));
     assert.ok(executed.some((s) => s.includes('ADD COLUMN contacto_emergencia_celular')));
+    assert.ok(executed.some((s) => s.includes('ADD COLUMN fecha_examen_ingreso')));
+    assert.ok(executed.some((s) => s.includes('ADD COLUMN fecha_curso_alturas')));
 
     const executedPresent = [];
     const mockPresent = {
@@ -255,7 +258,10 @@ describe('SCheckInOut Backend Smoke Tests', () => {
     assert.match(missingEmailBody.message, /correo electrónico es obligatorio/i);
   });
 
-  test('trabajadoresExcel genera plantilla oficial y rechaza columnas extra o faltantes', async () => {
+  test('trabajadoresExcel genera plantilla oficial (17 cols), soporta legacy (15 cols) y rechaza columnas inválidas', async () => {
+    assert.equal(PLANTILLA_COLUMNAS.length, 17);
+    assert.equal(PLANTILLA_COLUMNAS_LEGACY.length, 15);
+
     const wb = await construirPlantillaWorkbook();
     const buf = await wb.xlsx.writeBuffer();
     const parsedOk = await parsearYValidarPlantilla(buf);
@@ -265,6 +271,24 @@ describe('SCheckInOut Backend Smoke Tests', () => {
     assert.equal(parsedOk.filas[0].fecha_nacimiento, '1992-05-14');
     assert.equal(parsedOk.filas[0].fecha_ingreso, '2025-02-01');
     assert.equal(parsedOk.filas[0].fecha_retiro, '');
+    assert.equal(parsedOk.filas[0].fecha_examen_ingreso, '2025-01-25');
+    assert.equal(parsedOk.filas[0].fecha_curso_alturas, '2024-11-10');
+
+    // Compatibilidad hacia atrás: archivo anterior de 15 columnas debe aceptarse con nuevas fechas vacías
+    const legacyWb = new ExcelJS.Workbook();
+    const legacySheet = legacyWb.addWorksheet('Trabajadores');
+    legacySheet.addRow(PLANTILLA_COLUMNAS_LEGACY);
+    legacySheet.addRow([
+      'Ana', 'Lopez', 'CC', '1000200300', '1990-04-10', '2025-02-01', '',
+      'F', '3001112233', 'ana@test.com', '', '', 'trabajador', '', ''
+    ]);
+    const legacyBuf = await legacyWb.xlsx.writeBuffer();
+    const parsedLegacy = await parsearYValidarPlantilla(legacyBuf);
+    assert.equal(parsedLegacy.ok, true);
+    assert.equal(parsedLegacy.filas.length, 1);
+    assert.equal(parsedLegacy.filas[0].nombre, 'Ana');
+    assert.equal(parsedLegacy.filas[0].fecha_examen_ingreso, '');
+    assert.equal(parsedLegacy.filas[0].fecha_curso_alturas, '');
 
     // Plantilla con columna extra debe ser rechazada
     const badWb = new ExcelJS.Workbook();
@@ -479,7 +503,7 @@ describe('SCheckInOut Backend Smoke Tests', () => {
     }
   });
 
-  test('generarExcelTrabajadores y GET /api/trabajadores/exportar generan .xlsx con 15 columnas oficiales y manejan lista vacía', async () => {
+  test('generarExcelTrabajadores y GET /api/trabajadores/exportar generan .xlsx con 17 columnas oficiales y manejan lista vacía', async () => {
     const trabajadoresMock = [
       {
         nombre: 'Laura',
@@ -489,6 +513,8 @@ describe('SCheckInOut Backend Smoke Tests', () => {
         fecha_nacimiento: new Date('1991-08-22T00:00:00.000Z'),
         fecha_ingreso: new Date('2024-03-10T00:00:00.000Z'),
         fecha_retiro: null,
+        fecha_examen_ingreso: new Date('2024-03-01T00:00:00.000Z'),
+        fecha_curso_alturas: new Date('2024-01-20T00:00:00.000Z'),
         sexo: 'F',
         telefono: '3105551234',
         email: 'laura@empresa.com',
@@ -508,6 +534,8 @@ describe('SCheckInOut Backend Smoke Tests', () => {
         fecha_nacimiento: '1988-11-05',
         fecha_ingreso: '2023-01-15',
         fecha_retiro: '2025-06-30',
+        fecha_examen_ingreso: null,
+        fecha_curso_alturas: '2023-02-10',
         sexo: 'M',
         telefono: null,
         email: null,
@@ -529,10 +557,14 @@ describe('SCheckInOut Backend Smoke Tests', () => {
     assert.equal(parsedDatos.filas[0].fecha_nacimiento, '1991-08-22');
     assert.equal(parsedDatos.filas[0].fecha_ingreso, '2024-03-10');
     assert.equal(parsedDatos.filas[0].fecha_retiro, '');
+    assert.equal(parsedDatos.filas[0].fecha_examen_ingreso, '2024-03-01');
+    assert.equal(parsedDatos.filas[0].fecha_curso_alturas, '2024-01-20');
     assert.equal(parsedDatos.filas[0].rol, 'inspector_sst');
     assert.equal(parsedDatos.filas[0].cargo, 'Inspectora SST');
     assert.equal(parsedDatos.filas[0].obra, 'Torre Norte');
     assert.equal(parsedDatos.filas[1].fecha_retiro, '2025-06-30');
+    assert.equal(parsedDatos.filas[1].fecha_examen_ingreso, '');
+    assert.equal(parsedDatos.filas[1].fecha_curso_alturas, '2023-02-10');
     assert.equal(parsedDatos.filas[1].obra, '');
 
     const checkWb = new ExcelJS.Workbook();
@@ -624,6 +656,105 @@ describe('SCheckInOut Backend Smoke Tests', () => {
       assert.equal(parsedHttp.filas.length, 2);
     } finally {
       db.query = origQuery;
+    }
+  });
+
+  test('POST /api/trabajadores valida fecha_examen_ingreso y fecha_curso_alturas (opcionales, YYYY-MM-DD, sin orden con fecha_ingreso)', async () => {
+    const token = jwt.sign(
+      { id: 1, rol: 'administrador', empresa_id: 1, email: 'admin@test.com' },
+      process.env.JWT_SECRET,
+      { expiresIn: '1h' }
+    );
+
+    // 1. Rechaza formato inválido en fecha_examen_ingreso
+    const badExamenRes = await fetch(`${baseUrl}/api/trabajadores`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        nombre: 'Carlos',
+        apellido: 'Perez',
+        cedula: '1000200300',
+        fecha_ingreso: '2025-02-01',
+        fecha_examen_ingreso: '25/01/2025'
+      })
+    });
+    assert.equal(badExamenRes.status, 400);
+    const badExamenBody = await badExamenRes.json();
+    assert.equal(badExamenBody.ok, false);
+    assert.match(badExamenBody.message, /fecha de examen de ingreso/i);
+
+    // 2. Rechaza fecha calendario inexistente en fecha_curso_alturas
+    const badAlturasRes = await fetch(`${baseUrl}/api/trabajadores`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        nombre: 'Carlos',
+        apellido: 'Perez',
+        cedula: '1000200300',
+        fecha_ingreso: '2025-02-01',
+        fecha_curso_alturas: '2025-02-30'
+      })
+    });
+    assert.equal(badAlturasRes.status, 400);
+    const badAlturasBody = await badAlturasRes.json();
+    assert.equal(badAlturasBody.ok, false);
+    assert.match(badAlturasBody.message, /fecha de curso de alturas/i);
+
+    // 3. Acepta fecha_examen_ingreso anterior a fecha_ingreso y fecha_curso_alturas válida o vacía/null
+    const db = require('../src/config/db');
+    const origGetConn = db.getConnection.bind(db);
+    const capturedInserts = [];
+    db.getConnection = async () => ({
+      async beginTransaction() {},
+      async commit() {},
+      async rollback() {},
+      release() {},
+      async query(sql, params) {
+        if (String(sql).includes('INSERT INTO trabajadores')) {
+          capturedInserts.push({ sql: String(sql), params });
+          return [{ insertId: 99 }];
+        }
+        return [[]];
+      }
+    });
+
+    try {
+      const okAnteriorRes = await fetch(`${baseUrl}/api/trabajadores`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          nombre: 'Carlos',
+          apellido: 'Perez',
+          cedula: '1000200300',
+          fecha_ingreso: '2025-02-01',
+          fecha_examen_ingreso: '2025-01-20',
+          fecha_curso_alturas: '2024-11-10'
+        })
+      });
+      assert.equal(okAnteriorRes.status, 201);
+      assert.equal(capturedInserts.length, 1);
+      assert.ok(capturedInserts[0].params.includes('2025-01-20'));
+      assert.ok(capturedInserts[0].params.includes('2024-11-10'));
+
+      const okVaciasRes = await fetch(`${baseUrl}/api/trabajadores`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          nombre: 'Maria',
+          apellido: 'Ruiz',
+          cedula: '1000200301',
+          fecha_ingreso: '2025-02-01',
+          fecha_examen_ingreso: '',
+          fecha_curso_alturas: null
+        })
+      });
+      assert.equal(okVaciasRes.status, 201);
+      assert.equal(capturedInserts.length, 2);
+      // En INSERT INTO trabajadores, índices 9 y 10 son fecha_examen_ingreso y fecha_curso_alturas
+      assert.equal(capturedInserts[1].params[9], null);
+      assert.equal(capturedInserts[1].params[10], null);
+    } finally {
+      db.getConnection = origGetConn;
     }
   });
 });
