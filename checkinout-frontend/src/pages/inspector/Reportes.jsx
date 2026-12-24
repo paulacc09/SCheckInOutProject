@@ -5,6 +5,7 @@ import { Loader2, AlertCircle, FileBarChart2, Download } from "lucide-react";
 import api from "../../api/axios";
 import TopBar from "../../components/TopBar";
 import EmptyState from "../../components/EmptyState";
+import { fechaHoyIso } from "../../services/trabajadoresService";
 
 const csvCell = (v) => {
   if (v === null || v === undefined) return "";
@@ -42,8 +43,8 @@ const TIPOS = [
 export default function Reportes() {
   const { usuario } = useAuth();
   const [tipo, setTipo] = useState("asistencia");
-  const [fechaInicio, setFechaInicio] = useState(() => new Date().toISOString().slice(0, 10));
-  const [fechaFin, setFechaFin] = useState(() => new Date().toISOString().slice(0, 10));
+  const [fechaInicio, setFechaInicio] = useState(() => fechaHoyIso());
+  const [fechaFin, setFechaFin] = useState(() => fechaHoyIso());
   const [obraId, setObraId] = useState("");
   const [obras, setObras] = useState([]);
   const [data, setData] = useState(null);
@@ -85,7 +86,13 @@ export default function Reportes() {
       });
       setData(res.data?.resultados || res.data?.data || res.data || []);
     } catch (err) {
-      setError(err.response?.data?.mensaje || "No se pudo generar el reporte");
+      setData(null);
+      setError(
+        err.response?.data?.message ||
+          err.response?.data?.mensaje ||
+          err.message ||
+          "No se pudo generar el reporte"
+      );
     } finally {
       setLoading(false);
     }
@@ -138,7 +145,7 @@ export default function Reportes() {
           </div>
           <div>
             <label className="label">Fecha fin</label>
-            <input type="date" className="input" value={fechaFin} onChange={(e) => setFechaFin(e.target.value)} max={new Date().toISOString().slice(0, 10)} />
+            <input type="date" className="input" value={fechaFin} onChange={(e) => setFechaFin(e.target.value)} max={fechaHoyIso()} />
           </div>
           <button type="submit" disabled={loading} className="btn btn-primary">
             {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileBarChart2 className="w-4 h-4" />}

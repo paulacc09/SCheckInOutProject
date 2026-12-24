@@ -2533,4 +2533,145 @@ describe('SCheckInOut Backend Smoke Tests', () => {
       db.query = origQuery;
     }
   });
+
+  test('GET /api/reportes/resumen cumple MySQL 8 ONLY_FULL_GROUP_BY, filtra por obra_id y estado (presente/ausente), puebla obra y calcula promedioDiario coherente', async () => {
+    const fs = require('fs');
+    const path = require('path');
+    const db = require('../src/config/db');
+    const origQuery = db.query.bind(db);
+
+    // 1. Auditoría estática: ninguna query en reportes.controller.js usa SELECT DISTINCT con ORDER BY incompatible
+    const reportesSrc = fs.readFileSync(
+      path.join(__dirname, '../src/controllers/reportes.controller.js'),
+      'utf8'
+    );
+    assert.equal(
+      /SELECT\s+DISTINCT[\s\S]{0,400}ORDER\s+BY\s+t\.apellido/i.test(reportesSrc),
+      false,
+      'reportes.controller.js no debe tener SELECT DISTINCT con ORDER BY t.apellido fuera del SELECT'
+    );
+
+    const adminToken = jwt.sign(
+      { id: 1, rol: 'administrador', empresa_id: 1, email: 'admin@valto.com' },
+      process.env.JWT_SECRET,
+      { expiresIn: '1h' }
+    );
+
+    const sqlLog = [];
+    db.query = async (sql, params = []) => {
+      const s = String(sql).replace(/\s+/g, ' ').trim();
+      sqlLog.push({ sql: s, params });
+
+      if (s.includes('FROM registros_asistencia r')) {
+        // Solo Juan (id 10) asistió el lunes 2025-05-05 en Valto Ibague (obra_id 10)
+        return [[{
+          trabajador_id: 10,
+          nombre: 'Juan Presente',
+          obra_nombre: 'Valto Ibague',
+          obra_codigo: 'OBRA-010',
+          fecha: '2025-05-05',
+          hora_entrada: '2025-05-05T12:00:00Z',
+          hora_salida: '2025-05-05T20:00:00Z',
+          horas_dia: 8
+        }]];
+      }
+
+      if (s.includes('FROM trabajadores t') && s.includes('JOIN asignaciones a')) {
+        // Dos trabajadores activos asignados a Valto Ibague (obra_id 10)
+        return [[
+          {
+            id: 10,
+            nombre: 'Juan',
+            apellido: 'Presente',
+            nombre_completo: 'Juan Presente',
+            fecha_inicio_laboral: '2025-01-10',
+            fecha_retiro: null,
+            obra_nombre: 'Valto Ibague',
+            obra_codigo: 'OBRA-010'
+          },
+          {
+            id: 11,
+            nombre: 'Pedro',
+            apellido: 'Ausente',
+            nombre_completo: 'Pedro Ausente',
+            fecha_inicio_laboral: '2025-01-10',
+            fecha_retiro: null,
+            obra_nombre: 'Valto Ibague',
+            obra_codigo: 'OBRA-010'
+          }
+        ]];
+      }
+
+      return [[]];
+    };
+
+    try {
+      // 2. Filtro por obra_id (Todos): ambos trabajadores de Valto Ibague con obra poblada y promedioDiario = 1
+      const todosRes = await fetch(
+        `${baseUrl}/api/reportes/resumen?obra_id=10&fecha_inicio=2025-05-05&fecha_fin=2025-05-05`,
+        { headers: { Authorization: `Bearer ${adminToken}` } }
+      );
+      assert.equal(todosRes.status, 200);
+      const todosBody = await todosRes.json();
+      assert.equal(todosBody.ok, true);
+      assert.equal(todosBody.data.trabajadores.length, 2);
+      assert.equal(todosBody.data.trabajadores[0].obra, 'Valto Ibague');
+      assert.equal(todosBody.data.trabajadores[1].obra, 'Valto Ibague');
+      assert.equal(todosBody.data.trabajadores[1].obra_nombre, 'Valto Ibague');
+      assert.deepEqual(todosBody.data.resumen, {
+        totalRegistros: 1,
+        diasConAsistencia: 1,
+        ausenciasTotales: 1,
+        promedioDiario: 1
+      });
+      assert.ok(
+        sqlLog.some(
+          (q) =>
+            q.sql.includes('GROUP BY t.id, t.nombre, t.apellido') &&
+            q.sql.includes('t.fecha_retiro IS NULL OR t.fecha_retiro > ?')
+        )
+      );
+
+      // 3. Filtro estado=presente: solo filas con diasAsistidos > 0 y promedioDiario = 1 (nunca 0)
+      const presRes = await fetch(
+        `${baseUrl}/api/reportes/resumen?obra_id=10&estado=presente&fecha_inicio=2025-05-05&fecha_fin=2025-05-05`,
+        { headers: { Authorization: `Bearer ${adminToken}` } }
+      );
+      assert.equal(presRes.status, 200);
+      const presBody = await presRes.json();
+      assert.equal(presBody.ok, true);
+      assert.equal(presBody.data.trabajadores.length, 1);
+      assert.equal(presBody.data.trabajadores[0].id, 10);
+      assert.equal(presBody.data.trabajadores[0].diasAsistidos, 1);
+      assert.equal(presBody.data.trabajadores[0].obra, 'Valto Ibague');
+      assert.deepEqual(presBody.data.resumen, {
+        totalRegistros: 1,
+        diasConAsistencia: 1,
+        ausenciasTotales: 0,
+        promedioDiario: 1
+      });
+
+      // 4. Filtro estado=ausente: solo filas con ausencias > 0 y vacio=false
+      const ausRes = await fetch(
+        `${baseUrl}/api/reportes/resumen?obra_id=10&estado=ausente&fecha_inicio=2025-05-05&fecha_fin=2025-05-05`,
+        { headers: { Authorization: `Bearer ${adminToken}` } }
+      );
+      assert.equal(ausRes.status, 200);
+      const ausBody = await ausRes.json();
+      assert.equal(ausBody.ok, true);
+      assert.equal(ausBody.data.vacio, false);
+      assert.equal(ausBody.data.trabajadores.length, 1);
+      assert.equal(ausBody.data.trabajadores[0].id, 11);
+      assert.equal(ausBody.data.trabajadores[0].ausencias, 1);
+      assert.equal(ausBody.data.trabajadores[0].obra, 'Valto Ibague');
+      assert.deepEqual(ausBody.data.resumen, {
+        totalRegistros: 0,
+        diasConAsistencia: 0,
+        ausenciasTotales: 1,
+        promedioDiario: 0
+      });
+    } finally {
+      db.query = origQuery;
+    }
+  });
 });

@@ -8,17 +8,17 @@ import FlashBanner from "../../components/FlashBanner";
 import EmptyState from "../../components/EmptyState";
 import { paginate } from "../../services/pagination";
 import * as reportesService from "../../services/reportesService";
+import { fechaHoyIso } from "../../services/trabajadoresService";
 import api from "../../api/axios";
 
 const PAGE_SIZE_GENERATED = 10;
-const PAGE_SIZE_DEFAULT = 2;
 
 function fileStamp() {
-  return new Date().toISOString().slice(0, 10);
+  return fechaHoyIso();
 }
 
 function formatearValor(v) {
-  if (v === null || v === undefined) return "—";
+  if (v === null || v === undefined || v === "") return "—";
   const s = String(v);
   if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(s)) {
     const d = new Date(s);
@@ -53,13 +53,17 @@ export default function Reportes() {
   const [vacio, setVacio] = useState(false);
   const [filtrosAplicados, setFiltrosAplicados] = useState({ obra: "", estado: "", fi: "", ff: "" });
 
-  const pageSize = generated ? PAGE_SIZE_GENERATED : PAGE_SIZE_DEFAULT;
-  const hoyISO = new Date().toISOString().slice(0, 10);
+  const pageSize = PAGE_SIZE_GENERATED;
+  const hoyISO = fechaHoyIso();
 
   useEffect(() => {
     (async () => {
-      const { data } = await api.get("/obras");
-      setObrasOpts(Array.isArray(data) ? data : data.data ?? []);
+      try {
+        const { data } = await api.get("/obras");
+        setObrasOpts(Array.isArray(data) ? data : data.data ?? []);
+      } catch {
+        setObrasOpts([]);
+      }
     })();
   }, []);
 
@@ -72,6 +76,12 @@ export default function Reportes() {
     [trabajadores, page, pageSize]
   );
 
+  const nombreObraFiltro = (obraId) => {
+    if (!obraId) return "Todas";
+    const found = obrasOpts.find((o) => String(o.id) === String(obraId));
+    return found?.nombre || `Obra #${obraId}`;
+  };
+
   const generar = async () => {
     setLoading(true);
     setFlash(null);
@@ -83,11 +93,15 @@ export default function Reportes() {
     });
     setLoading(false);
     if (!res.ok) {
+      setTrabajadores([]);
+      setResumen(reportesService.getResumenGlobal());
+      setVacio(false);
+      setGenerated(false);
       setFlash({ type: "error", message: res.message });
       return;
     }
     setFiltrosAplicados({ obra, estado, fi, ff });
-    setResumen(res.data.resumen);
+    setResumen(res.data.resumen || reportesService.getResumenGlobal());
     setTrabajadores(res.data.trabajadores || []);
     setVacio(!!res.data.vacio);
     setGenerated(true);
@@ -100,7 +114,14 @@ export default function Reportes() {
     }
     const headers = ["ID", "Nombre", "Obra", "Días asistidos", "Ausencias", "Horas totales"];
     const lines = trabajadores.map((r) =>
-      [r.id, r.nombre, r.obra, r.diasAsistidos, r.ausencias, r.horasTotales]
+      [
+        r.id,
+        r.nombre,
+        r.obra || r.obra_nombre || "Sin asignar",
+        r.diasAsistidos,
+        r.ausencias,
+        r.horasTotales,
+      ]
         .map((c) => `"${String(c).replace(/"/g, '""')}"`)
         .join(",")
     );
@@ -131,11 +152,11 @@ export default function Reportes() {
       const hoy = new Date().toLocaleString("es-CO");
       doc.text(`Generado: ${hoy}`, 14, y);
       y += 6;
-      doc.text(`Obra: ${f.obra || "Todas"}`, 14, y);
+      doc.text(`Obra: ${nombreObraFiltro(f.obra)}`, 14, y);
       y += 5;
       doc.text(`Estado: ${f.estado || "Todos"}`, 14, y);
       y += 5;
-      doc.text(`Periodo: ${f.fi || "—"} — ${f.ff || "—"}`, 14, y);
+      doc.text(`Periodo: ${f.fi || "Mes actual"} — ${f.ff || "Hoy"}`, 14, y);
       y += 8;
       doc.setFont(undefined, "bold");
       doc.text("Resumen del periodo", 14, y);
@@ -152,11 +173,12 @@ export default function Reportes() {
       y += 8;
       autoTable(doc, {
         startY: y,
+        headStyles: { fillColor: [30, 58, 110], textColor: 255 },
         head: [["ID", "Nombre", "Obra", "Días asistidos", "Ausencias", "Horas totales"]],
         body: trabajadores.map((row) => [
           row.id,
           row.nombre,
-          row.obra,
+          row.obra || row.obra_nombre || "Sin asignar",
           row.diasAsistidos,
           row.ausencias,
           row.horasTotales,
@@ -269,6 +291,13 @@ export default function Reportes() {
           <div className="rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden">
             <EmptyState title="Sin datos" message="El reporte no devolvió resultados para los filtros seleccionados." />
           </div>
+        ) : !generated && trabajadores.length === 0 ? (
+          <div className="rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden">
+            <EmptyState
+              title="Genera un reporte"
+              message="Selecciona la obra, el estado y el rango de fechas, y haz clic en Generar."
+            />
+          </div>
         ) : (
           <>
             <div className="table-wrap rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden">
@@ -288,7 +317,7 @@ export default function Reportes() {
                     <tr key={`${r.id}-${idx}`} className={idx % 2 ? "bg-slate-50/50" : ""}>
                       <td>{formatearValor(r.id)}</td>
                       <td>{formatearValor(r.nombre)}</td>
-                      <td>{formatearValor(r.obra)}</td>
+                      <td>{formatearValor(r.obra || r.obra_nombre || "Sin asignar")}</td>
                       <td>{formatearValor(r.diasAsistidos)}</td>
                       <td>{formatearValor(r.ausencias)}</td>
                       <td>{formatearValor(r.horasTotales)}</td>

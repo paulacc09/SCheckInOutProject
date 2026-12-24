@@ -12,17 +12,22 @@ export function getResumenGlobal() {
 
 export async function generar(filtros = {}) {
   try {
-    const res = await api.get("/reportes/resumen", {
-      params: {
-        fecha_inicio: filtros.fechaInicio || "",
-        fecha_fin: filtros.fechaFin || "",
-        obra_id: filtros.obra || "",
-      },
-    });
+    const params = {
+      fecha_inicio: filtros.fechaInicio || "",
+      fecha_fin: filtros.fechaFin || "",
+      obra_id: filtros.obra || "",
+    };
+    if (filtros.estado) {
+      params.estado = String(filtros.estado).trim().toLowerCase();
+    }
+    const res = await api.get("/reportes/resumen", { params });
     return { ok: true, data: res.data.data };
   } catch (err) {
     const message =
-      err.response?.data?.message || err.message || "Error al generar el resumen";
+      err.response?.data?.message ||
+      err.response?.data?.mensaje ||
+      err.message ||
+      "Error al generar el resumen";
     return { ok: false, message };
   }
 }

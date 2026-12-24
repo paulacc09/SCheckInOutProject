@@ -63,32 +63,51 @@ const obtenerRowsAsistenciaDiaria = async ({ fecha_inicio, fecha_fin, obra_id, e
     query += ' AND r.obra_id = ?';
     params.push(obra_id);
   }
-  query += ' GROUP BY t.id, DATE(r.timestamp), o.id ORDER BY DATE(r.timestamp), trabajador';
+  query +=
+    ' GROUP BY t.id, t.nombre, t.apellido, t.cedula, DATE(r.timestamp), o.id, o.nombre ORDER BY DATE(r.timestamp), t.nombre, t.apellido';
   const [rows] = await db.query(query, params);
   return rows;
 };
 
 const obtenerRowsAusencias = async ({ fecha, obra_id, empresa_id }) => {
   let query = `
-      SELECT t.id, CONCAT(t.nombre,' ',t.apellido) AS trabajador, t.cedula
+      SELECT
+        t.id,
+        CONCAT(t.nombre, ' ', t.apellido) AS trabajador,
+        t.cedula,
+        COALESCE(MAX(o.nombre), 'Sin asignar') AS obra
       FROM trabajadores t
-      ${obra_id ? "JOIN asignaciones a ON a.trabajador_id = t.id AND a.estado = 'activo' AND a.obra_id = ?" : ''}
-      WHERE t.empresa_id = ? AND t.estado = 'activo'
-      AND t.id NOT IN (
-        SELECT trabajador_id FROM registros_asistencia
-        WHERE DATE(timestamp) = ? AND tipo = 'ingreso' AND estado = 'valido'
-        ${obra_id ? 'AND obra_id = ?' : ''}
-      )
+      ${
+        obra_id
+          ? "JOIN asignaciones a ON a.trabajador_id = t.id AND a.estado = 'activo' AND a.obra_id = ?"
+          : "LEFT JOIN asignaciones a ON a.trabajador_id = t.id AND a.estado = 'activo'"
+      }
+      LEFT JOIN obras o ON o.id = a.obra_id AND o.empresa_id = t.empresa_id
+      WHERE t.empresa_id = ?
+        AND t.estado = 'activo'
+        AND (t.fecha_retiro IS NULL OR t.fecha_retiro > ?)
+        AND NOT EXISTS (
+          SELECT 1 FROM registros_asistencia r
+          WHERE r.trabajador_id = t.id
+            AND DATE(r.timestamp) = ?
+            AND r.tipo = 'ingreso'
+            AND r.estado = 'valido'
+            ${obra_id ? 'AND r.obra_id = ?' : ''}
+        )
+      GROUP BY t.id, t.nombre, t.apellido, t.cedula
+      ORDER BY t.apellido ASC, t.nombre ASC
     `;
-  const params = obra_id ? [obra_id, empresa_id, fecha, obra_id] : [empresa_id, fecha];
+  const params = obra_id
+    ? [obra_id, empresa_id, fecha, fecha, obra_id]
+    : [empresa_id, fecha, fecha];
   const [rows] = await db.query(query, params);
   return rows;
 };
 
 const obtenerRowsAusenciasRango = async ({ fecha_inicio, fecha_fin, obra_id, empresa_id }) => {
-  const hoy = new Date().toISOString().split('T')[0];
+  const hoy = fechaHoyColombiaIso();
   const fechaDesde = fecha_inicio || hoy;
-  // Acotar fechaHasta para nunca computar días futuros más allá de CURDATE
+  // Acotar fechaHasta para nunca computar días futuros más allá de hoy
   const fechaHasta = (fecha_fin && fecha_fin < hoy) ? fecha_fin : hoy;
 
   // Si el inicio es futuro respecto a hoy, no hay ausencias transcurridas
@@ -106,19 +125,23 @@ const obtenerRowsAusenciasRango = async ({ fecha_inicio, fecha_fin, obra_id, emp
       )
       SELECT
         t.id,
-        CONCAT(t.nombre,' ',t.apellido) AS trabajador,
+        CONCAT(t.nombre, ' ', t.apellido) AS trabajador,
         t.cedula,
+        COALESCE(MAX(o.nombre), 'Sin asignar') AS obra,
         COUNT(DISTINCT fr.fecha) AS total_ausencias
       FROM trabajadores t
       ${obra_id 
         ? "JOIN asignaciones a ON a.trabajador_id = t.id AND a.estado = 'activo' AND a.obra_id = ?" 
         : "LEFT JOIN asignaciones a ON a.trabajador_id = t.id AND a.estado = 'activo'"}
+      LEFT JOIN obras o ON o.id = a.obra_id AND o.empresa_id = t.empresa_id
       CROSS JOIN fechas_rango fr
-      WHERE t.empresa_id = ? AND t.estado = 'activo'
+      WHERE t.empresa_id = ?
+        AND t.estado = 'activo'
+        AND (t.fecha_retiro IS NULL OR t.fecha_retiro > fr.fecha)
         -- Excluir fines de semana (1 = Domingo, 7 = Sábado en MySQL)
         AND DAYOFWEEK(fr.fecha) NOT IN (1, 7)
         -- No imputar ausencias previas a la asignación o vinculación del trabajador
-        AND fr.fecha >= COALESCE(a.fecha_asignacion, DATE(t.created_at))
+        AND fr.fecha >= COALESCE(DATE(a.fecha_asignacion), DATE(t.fecha_ingreso), DATE(t.created_at))
         AND NOT EXISTS (
           SELECT 1 FROM registros_asistencia r
           WHERE r.trabajador_id = t.id
@@ -129,7 +152,7 @@ const obtenerRowsAusenciasRango = async ({ fecha_inicio, fecha_fin, obra_id, emp
         )
       GROUP BY t.id, t.nombre, t.apellido, t.cedula
       HAVING total_ausencias > 0
-      ORDER BY total_ausencias DESC
+      ORDER BY total_ausencias DESC, t.apellido ASC, t.nombre ASC
     `;
   const params = [fechaDesde, fechaHasta];
   if (obra_id) params.push(obra_id);
@@ -141,20 +164,42 @@ const obtenerRowsAusenciasRango = async ({ fecha_inicio, fecha_fin, obra_id, emp
 
 const obtenerRowsHorasTrabajadas = async ({ fecha_inicio, fecha_fin, obra_id, empresa_id }) => {
   let query = `
-      SELECT 
-        t.id AS trabajador_id,
-        CONCAT(t.nombre,' ',t.apellido) AS trabajador,
-        t.cedula,
-        SUM(TIMESTAMPDIFF(MINUTE,
-          (SELECT MIN(r2.timestamp) FROM registros_asistencia r2 WHERE r2.trabajador_id = r.trabajador_id AND DATE(r2.timestamp) = DATE(r.timestamp) AND r2.tipo='ingreso'),
-          (SELECT MAX(r3.timestamp) FROM registros_asistencia r3 WHERE r3.trabajador_id = r.trabajador_id AND DATE(r3.timestamp) = DATE(r.timestamp) AND r3.tipo='salida')
-        )) / 60 AS total_horas,
-        COUNT(DISTINCT DATE(r.timestamp)) AS dias_trabajados
-      FROM registros_asistencia r
-      JOIN trabajadores t ON t.id = r.trabajador_id
-      WHERE t.empresa_id = ? AND DATE(r.timestamp) BETWEEN ? AND ? AND r.tipo = 'ingreso' AND r.estado = 'valido'
-      ${obra_id ? 'AND r.obra_id = ?' : ''}
-      GROUP BY t.id
+      SELECT
+        d.trabajador_id,
+        d.trabajador,
+        d.cedula,
+        GROUP_CONCAT(DISTINCT d.obra ORDER BY d.obra SEPARATOR ', ') AS obra,
+        ROUND(SUM(d.minutos_dia) / 60, 2) AS total_horas,
+        COUNT(DISTINCT d.fecha) AS dias_trabajados
+      FROM (
+        SELECT
+          t.id AS trabajador_id,
+          CONCAT(t.nombre, ' ', t.apellido) AS trabajador,
+          t.cedula,
+          o.nombre AS obra,
+          DATE(r.timestamp) AS fecha,
+          CASE
+            WHEN MIN(CASE WHEN r.tipo = 'ingreso' THEN r.timestamp END) IS NOT NULL
+             AND MAX(CASE WHEN r.tipo = 'salida' THEN r.timestamp END) IS NOT NULL
+            THEN GREATEST(0, TIMESTAMPDIFF(
+              MINUTE,
+              MIN(CASE WHEN r.tipo = 'ingreso' THEN r.timestamp END),
+              MAX(CASE WHEN r.tipo = 'salida' THEN r.timestamp END)
+            ))
+            ELSE 0
+          END AS minutos_dia
+        FROM registros_asistencia r
+        JOIN trabajadores t ON t.id = r.trabajador_id
+        JOIN obras o ON o.id = r.obra_id
+        WHERE t.empresa_id = ?
+          AND DATE(r.timestamp) BETWEEN ? AND ?
+          AND r.estado = 'valido'
+          ${obra_id ? 'AND r.obra_id = ?' : ''}
+        GROUP BY t.id, t.nombre, t.apellido, t.cedula, o.id, o.nombre, DATE(r.timestamp)
+        HAVING MIN(CASE WHEN r.tipo = 'ingreso' THEN r.timestamp END) IS NOT NULL
+      ) d
+      GROUP BY d.trabajador_id, d.trabajador, d.cedula
+      ORDER BY d.trabajador ASC
     `;
   const params = [empresa_id, fecha_inicio, fecha_fin];
   if (obra_id) params.push(obra_id);
@@ -242,25 +287,35 @@ const enumerarFechas = (fecha_inicio, fecha_fin) => {
 };
 
 const rangoMesActual = () => {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = now.getMonth() + 1;
-  const mm = String(m).padStart(2, '0');
-  const last = new Date(y, m, 0).getDate();
+  const hoy = fechaHoyColombiaIso();
+  const [yStr, mStr] = hoy.split('-');
+  const y = Number(yStr);
+  const m = Number(mStr);
+  const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
   return {
-    fecha_inicio: `${y}-${mm}-01`,
-    fecha_fin: `${y}-${mm}-${String(last).padStart(2, '0')}`,
+    fecha_inicio: `${yStr}-${mStr}-01`,
+    fecha_fin: `${yStr}-${mStr}-${String(last).padStart(2, '0')}`,
   };
 };
 
 const generarResumen = async (req, res) => {
-  let { fecha_inicio, fecha_fin, obra_id } = req.query;
-  if (!fecha_inicio || !fecha_fin) {
+  let { fecha_inicio, fecha_fin, obra_id, estado } = req.query;
+  const hoy = fechaHoyColombiaIso();
+  if (!fecha_inicio && !fecha_fin) {
     const r = rangoMesActual();
     fecha_inicio = r.fecha_inicio;
     fecha_fin = r.fecha_fin;
+  } else if (fecha_inicio && !fecha_fin) {
+    fecha_fin = hoy;
+  } else if (!fecha_inicio && fecha_fin) {
+    fecha_inicio = `${String(fecha_fin).slice(0, 7)}-01`;
   }
 
+  if (fecha_inicio > fecha_fin) {
+    return error(res, 'La fecha de inicio no puede ser posterior a la fecha de fin.', 400);
+  }
+
+  const estadoNorm = String(estado || '').trim().toLowerCase();
   const empresa_id = req.usuario.empresa_id;
 
   try {
@@ -282,10 +337,8 @@ const generarResumen = async (req, res) => {
       scope.obraId != null && scope.obraId !== '' && Number.isFinite(Number(scope.obraId))
         ? Number(scope.obraId)
         : null;
-    const hoy = new Date().toISOString().split('T')[0];
-    const fechasRango = enumerarFechas(fecha_inicio, fecha_fin);
 
-    // Acotar el límite superior para el cómputo de ausencias a hoy (CURDATE):
+    // Acotar el límite superior para el cómputo de ausencias a hoy:
     // no se pueden imputar ausencias a días futuros
     const fechaFinAusencias = fecha_fin < hoy ? fecha_fin : hoy;
     const fechasEvaluables = (fecha_inicio <= fechaFinAusencias)
@@ -293,24 +346,25 @@ const generarResumen = async (req, res) => {
       : [];
 
     // Días laborables transcurridos en el rango (excluye sábados y domingos)
-    const fechasLaborablesTranscurridas = fechasEvaluables.filter(f => !esFinDeSemana(f));
+    const fechasLaborablesTranscurridas = fechasEvaluables.filter((f) => !esFinDeSemana(f));
 
     let queryDaily = `
       SELECT
         t.id AS trabajador_id,
         CONCAT(t.nombre, ' ', t.apellido) AS nombre,
         o.nombre AS obra_nombre,
+        o.codigo AS obra_codigo,
         DATE(r.timestamp) AS fecha,
         MIN(CASE WHEN r.tipo = 'ingreso' THEN r.timestamp END) AS hora_entrada,
         MAX(CASE WHEN r.tipo = 'salida' THEN r.timestamp END) AS hora_salida,
         CASE
           WHEN MIN(CASE WHEN r.tipo = 'ingreso' THEN r.timestamp END) IS NOT NULL
            AND MAX(CASE WHEN r.tipo = 'salida' THEN r.timestamp END) IS NOT NULL
-          THEN TIMESTAMPDIFF(
+          THEN GREATEST(0, TIMESTAMPDIFF(
             MINUTE,
             MIN(CASE WHEN r.tipo = 'ingreso' THEN r.timestamp END),
             MAX(CASE WHEN r.tipo = 'salida' THEN r.timestamp END)
-          ) / 60
+          )) / 60
           ELSE 0
         END AS horas_dia
       FROM registros_asistencia r
@@ -326,122 +380,186 @@ const generarResumen = async (req, res) => {
       paramsDaily.push(obraParam);
     }
     queryDaily +=
-      ' GROUP BY t.id, DATE(r.timestamp), o.id, t.nombre, t.apellido, o.nombre ORDER BY t.id, DATE(r.timestamp)';
+      ' GROUP BY t.id, t.nombre, t.apellido, DATE(r.timestamp), o.id, o.nombre, o.codigo ORDER BY t.id, DATE(r.timestamp)';
 
     const [dailyRows] = await db.query(queryDaily, paramsDaily);
 
-    let countQuery = `
-      SELECT COUNT(DISTINCT r.trabajador_id, DATE(r.timestamp)) AS total
-      FROM registros_asistencia r
-      JOIN trabajadores t ON t.id = r.trabajador_id
-      JOIN obras o ON o.id = r.obra_id
-      WHERE t.empresa_id = ?
-        AND DATE(r.timestamp) BETWEEN ? AND ?
-        AND r.estado = 'valido'
-    `;
-    const countParams = [empresa_id, fecha_inicio, fecha_fin];
-    if (obraParam != null) {
-      countQuery += ' AND r.obra_id = ?';
-      countParams.push(obraParam);
-    }
-    const [[{ total: totalRegistros }]] = await db.query(countQuery, countParams);
-
+    // Consulta compatible estrictamente con MySQL 8 ONLY_FULL_GROUP_BY (sin DISTINCT + ORDER BY ajeno)
     let activosQuery;
     let activosParams;
     if (obraParam != null) {
       activosQuery = `
-       SELECT DISTINCT t.id, CONCAT(t.nombre, ' ', t.apellido) AS nombre,
-              COALESCE(DATE(a.fecha_asignacion), DATE(t.created_at)) AS fecha_ingreso
+       SELECT
+         t.id,
+         t.nombre,
+         t.apellido,
+         CONCAT(t.nombre, ' ', t.apellido) AS nombre_completo,
+         COALESCE(MIN(DATE(a.fecha_asignacion)), DATE(t.fecha_ingreso), DATE(t.created_at)) AS fecha_inicio_laboral,
+         t.fecha_retiro,
+         MAX(o.nombre) AS obra_nombre,
+         MAX(o.codigo) AS obra_codigo
        FROM trabajadores t
        JOIN asignaciones a ON a.trabajador_id = t.id AND a.estado = 'activo' AND a.obra_id = ?
-       WHERE t.empresa_id = ? AND t.estado = 'activo'
-       ORDER BY t.apellido, t.nombre`;
-      activosParams = [obraParam, empresa_id];
+       LEFT JOIN obras o ON o.id = a.obra_id AND o.empresa_id = t.empresa_id
+       WHERE t.empresa_id = ?
+         AND t.estado = 'activo'
+         AND (t.fecha_retiro IS NULL OR t.fecha_retiro > ?)
+       GROUP BY t.id, t.nombre, t.apellido, t.fecha_ingreso, t.fecha_retiro, t.created_at
+       ORDER BY t.apellido ASC, t.nombre ASC, t.id ASC`;
+      activosParams = [obraParam, empresa_id, hoy];
     } else {
-      // Vista global: trabajadores activos con fecha de asignación/ingreso
       activosQuery = `
-       SELECT t.id, CONCAT(t.nombre, ' ', t.apellido) AS nombre,
-              COALESCE(MIN(DATE(a.fecha_asignacion)), DATE(t.created_at)) AS fecha_ingreso
+       SELECT
+         t.id,
+         t.nombre,
+         t.apellido,
+         CONCAT(t.nombre, ' ', t.apellido) AS nombre_completo,
+         COALESCE(MIN(DATE(a.fecha_asignacion)), DATE(t.fecha_ingreso), DATE(t.created_at)) AS fecha_inicio_laboral,
+         t.fecha_retiro,
+         MAX(o.nombre) AS obra_nombre,
+         MAX(o.codigo) AS obra_codigo
        FROM trabajadores t
        LEFT JOIN asignaciones a ON a.trabajador_id = t.id AND a.estado = 'activo'
-       WHERE t.empresa_id = ? AND t.estado = 'activo'
-       GROUP BY t.id, t.nombre, t.apellido, t.created_at
-       ORDER BY t.apellido, t.nombre`;
-      activosParams = [empresa_id];
+       LEFT JOIN obras o ON o.id = a.obra_id AND o.empresa_id = t.empresa_id
+       WHERE t.empresa_id = ?
+         AND t.estado = 'activo'
+         AND (t.fecha_retiro IS NULL OR t.fecha_retiro > ?)
+       GROUP BY t.id, t.nombre, t.apellido, t.fecha_ingreso, t.fecha_retiro, t.created_at
+       ORDER BY t.apellido ASC, t.nombre ASC, t.id ASC`;
+      activosParams = [empresa_id, hoy];
     }
     const [activos] = await db.query(activosQuery, activosParams);
 
     const porTrabajador = new Map();
-    const asistenciaPorDia = new Map();
     for (const row of dailyRows) {
       const id = row.trabajador_id;
       if (!porTrabajador.has(id)) {
         porTrabajador.set(id, {
           nombre: row.nombre,
           fechasConIngreso: new Set(),
+          fechasConSalida: new Set(),
           obras: new Set(),
+          obraCodigo: row.obra_codigo || null,
           horasTotales: 0,
         });
       }
       const agg = porTrabajador.get(id);
+      const fechaDia = normalizarFechaIso(row.fecha) || String(row.fecha || '').slice(0, 10);
+      if (row.obra_nombre) agg.obras.add(row.obra_nombre);
+      if (!agg.obraCodigo && row.obra_codigo) agg.obraCodigo = row.obra_codigo;
       if (row.hora_entrada) {
-        const fechaDia = String(row.fecha).slice(0, 10);
         agg.fechasConIngreso.add(fechaDia);
-        agg.obras.add(row.obra_nombre);
-        if (!asistenciaPorDia.has(fechaDia)) asistenciaPorDia.set(fechaDia, new Set());
-        asistenciaPorDia.get(fechaDia).add(id);
+      }
+      if (row.hora_salida) {
+        agg.fechasConSalida.add(fechaDia);
       }
       agg.horasTotales += Number(row.horas_dia) || 0;
     }
 
-    const diasAsistenciaGlobal = new Set();
-    const trabajadores = activos.map((t) => {
+    // Unir trabajadores activos de la obra/empresa + cualquier trabajador con asistencia válida en la obra durante el rango
+    const baseTrabajadoresMap = new Map();
+    for (const t of activos) {
+      baseTrabajadoresMap.set(t.id, {
+        id: t.id,
+        nombre: t.nombre_completo || t.nombre || '',
+        fecha_inicio_laboral: t.fecha_inicio_laboral || t.fecha_ingreso || null,
+        fecha_retiro: t.fecha_retiro || null,
+        obra_nombre: t.obra_nombre || null,
+        obra_codigo: t.obra_codigo || null,
+      });
+    }
+    for (const [tid, agg] of porTrabajador.entries()) {
+      if (!baseTrabajadoresMap.has(tid)) {
+        baseTrabajadoresMap.set(tid, {
+          id: tid,
+          nombre: agg.nombre || '',
+          fecha_inicio_laboral: null,
+          fecha_retiro: null,
+          obra_nombre: agg.obras.size ? [...agg.obras].sort((a, b) => a.localeCompare(b))[0] : null,
+          obra_codigo: agg.obraCodigo || null,
+          soloHistorico: true,
+        });
+      }
+    }
+
+    const trabajadoresEvaluados = [...baseTrabajadoresMap.values()].map((t) => {
       const agg = porTrabajador.get(t.id);
       const diasAsistidos = agg ? agg.fechasConIngreso.size : 0;
-      if (agg) {
-        for (const f of agg.fechasConIngreso) diasAsistenciaGlobal.add(`${t.id}|${f}`);
-      }
+      const diasConSalida = agg ? agg.fechasConSalida.size : 0;
 
-      // Días laborales esperados para este trabajador:
-      // Solo días transcurridos dentro del rango que sean >= a su fecha de asignación/ingreso
-      const fechaIngresoStr = t.fecha_ingreso ? String(t.fecha_ingreso).slice(0, 10) : null;
-      const diasEsperados = fechasLaborablesTranscurridas.filter(
-        (f) => !fechaIngresoStr || f >= fechaIngresoStr
-      ).length;
+      // Días laborales esperados para este trabajador (acotados por fecha de ingreso/asignación y eventual retiro)
+      const fechaIngresoStr = normalizarFechaIso(t.fecha_inicio_laboral);
+      const fechaRetiroStr = normalizarFechaIso(t.fecha_retiro);
+      const diasEsperados = t.soloHistorico
+        ? diasAsistidos
+        : fechasLaborablesTranscurridas.filter(
+            (f) =>
+              (!fechaIngresoStr || f >= fechaIngresoStr) &&
+              (!fechaRetiroStr || f < fechaRetiroStr)
+          ).length;
 
       const ausencias = Math.max(0, diasEsperados - diasAsistidos);
       const horasTotales = agg ? Math.round(agg.horasTotales * 100) / 100 : 0;
-      const obra =
+      const obraDesdeRegistros =
         agg && agg.obras.size
           ? [...agg.obras].sort((a, b) => a.localeCompare(b)).join(', ')
           : '';
+      const obraFinal = obraDesdeRegistros || t.obra_nombre || 'Sin asignar';
+
       return {
         id: t.id,
         nombre: t.nombre,
-        obra,
+        obra: obraFinal,
+        obra_nombre: obraFinal,
+        obra_codigo: t.obra_codigo || null,
         diasAsistidos,
         ausencias,
         horasTotales,
+        _fechasConIngreso: agg ? agg.fechasConIngreso : new Set(),
+        _diasConSalida: diasConSalida,
       };
     });
 
-    const ausenciasTotales = trabajadores.reduce((acc, row) => acc + row.ausencias, 0);
-    const sumaAsistenciaDiaria = fechasRango.reduce(
-      (acc, fecha) => acc + (asistenciaPorDia.get(fecha)?.size ?? 0),
-      0
-    );
-    const diasParaPromedio = fechasEvaluables.length > 0 ? fechasEvaluables.length : fechasRango.length;
+    // Aplicar filtro de estado (Presente / Ausente / Salida / Todos)
+    const trabajadoresFiltrados = trabajadoresEvaluados.filter((row) => {
+      if (!estadoNorm || estadoNorm === 'todos') return true;
+      if (estadoNorm === 'presente') return row.diasAsistidos > 0;
+      if (estadoNorm === 'ausente') {
+        return row.ausencias > 0 || (fechasLaborablesTranscurridas.length > 0 && row.diasAsistidos === 0);
+      }
+      if (estadoNorm === 'salida') return row._diasConSalida > 0;
+      return true;
+    });
+
+    // Calcular Resumen del periodo coherentemente sobre el subconjunto filtrado
+    const diasCalendarioConAsistencia = new Set();
+    let totalAsistenciasTrabajadorDia = 0;
+    let ausenciasTotales = 0;
+
+    for (const row of trabajadoresFiltrados) {
+      totalAsistenciasTrabajadorDia += row.diasAsistidos;
+      ausenciasTotales += row.ausencias;
+      for (const fechaDia of row._fechasConIngreso) {
+        diasCalendarioConAsistencia.add(fechaDia);
+      }
+    }
+
+    const diasConAsistencia = diasCalendarioConAsistencia.size;
     const promedioDiario =
-      diasParaPromedio > 0
-        ? Math.round((sumaAsistenciaDiaria / diasParaPromedio) * 100) / 100
+      diasConAsistencia > 0
+        ? Number((totalAsistenciasTrabajadorDia / diasConAsistencia).toFixed(1))
         : 0;
 
-    const vacio = Number(totalRegistros) === 0;
+    const trabajadores = trabajadoresFiltrados.map(
+      ({ _fechasConIngreso, _diasConSalida, ...cleanRow }) => cleanRow
+    );
+
+    const vacio = trabajadores.length === 0;
 
     return success(res, {
       resumen: {
-        totalRegistros: Number(totalRegistros),
-        diasConAsistencia: diasAsistenciaGlobal.size,
+        totalRegistros: totalAsistenciasTrabajadorDia,
+        diasConAsistencia,
         ausenciasTotales,
         promedioDiario,
       },
