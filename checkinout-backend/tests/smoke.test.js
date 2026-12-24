@@ -2236,4 +2236,226 @@ describe('SCheckInOut Backend Smoke Tests', () => {
       db.query = origQuery;
     }
   });
+
+  test('GET /api/reportes/vigencias-sst y /exportar validan autorización por rol/obra, clasificación SST, filtros, resumen y generación .xlsx', async () => {
+    const ExcelJS = require('exceljs');
+    const db = require('../src/config/db');
+    const { fechaHoyColombiaIso, sumarMesesIso } = require('../src/services/vencimientosSst.service');
+    const origQuery = db.query.bind(db);
+
+    const adminToken = jwt.sign(
+      { id: 1, rol: 'administrador', empresa_id: 1, email: 'admin@valto.com' },
+      process.env.JWT_SECRET,
+      { expiresIn: '1h' }
+    );
+    const sstToken = jwt.sign(
+      { id: 15, rol: 'inspector_sst', empresa_id: 1, email: 'sst@valto.com' },
+      process.env.JWT_SECRET,
+      { expiresIn: '1h' }
+    );
+    const encToken = jwt.sign(
+      { id: 25, rol: 'encargado', empresa_id: 1, email: 'enc@valto.com' },
+      process.env.JWT_SECRET,
+      { expiresIn: '1h' }
+    );
+
+    // Fechas relativas a hoy para vigencia de 12 meses y aviso de 30 días
+    const hoyIso = fechaHoyColombiaIso();
+    const sumarDias = (iso, delta) => {
+      const [y, m, d] = iso.split('-').map(Number);
+      const dt = new Date(Date.UTC(y, m - 1, d + delta));
+      return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
+    };
+    const fechaVencida = sumarDias(sumarMesesIso(hoyIso, -12), -20); // venció hace ~20 días
+    const fechaProxima = sumarDias(sumarMesesIso(hoyIso, -12), 10);  // vence en ~10 días
+    const fechaVigente = sumarMesesIso(hoyIso, -2);                   // vence en ~10 meses
+
+    const workersMock = [
+      {
+        id: 101,
+        nombre: 'Ana',
+        apellido: 'Vigente',
+        cedula: '1001',
+        fecha_examen_ingreso: fechaVigente,
+        fecha_curso_alturas: fechaVigente,
+        obra_id: 10,
+        obra_nombre: 'Valto Ibague'
+      },
+      {
+        id: 102,
+        nombre: 'Beto',
+        apellido: 'Sinfecha',
+        cedula: '1002',
+        fecha_examen_ingreso: null,
+        fecha_curso_alturas: null,
+        obra_id: 10,
+        obra_nombre: 'Valto Ibague'
+      },
+      {
+        id: 103,
+        nombre: 'Carlos',
+        apellido: 'Proximo',
+        cedula: '1003',
+        fecha_examen_ingreso: fechaProxima,
+        fecha_curso_alturas: fechaVigente,
+        obra_id: 10,
+        obra_nombre: 'Valto Ibague'
+      },
+      {
+        id: 104,
+        nombre: 'Diana',
+        apellido: 'Vencida',
+        cedula: '1004',
+        fecha_examen_ingreso: fechaVigente,
+        fecha_curso_alturas: fechaVencida,
+        obra_id: 10,
+        obra_nombre: 'Valto Ibague'
+      }
+    ];
+
+    const sqlLog = [];
+    db.query = async (sql, params = []) => {
+      const s = String(sql).replace(/\s+/g, ' ').trim();
+      sqlLog.push({ sql: s, params });
+
+      if (s.includes('LEFT JOIN usuarios u_self') && s.includes('o.id = u_self.obra_id')) {
+        if (Number(params[0]) === 15) {
+          return [[{ id: 10, empresa_id: 1, nombre: 'Valto Ibague', estado: 'activa' }]];
+        }
+        return [[]];
+      }
+      if (s.includes('FROM asignaciones a_u') && s.includes('t_u.usuario_id = ?')) {
+        return [[]];
+      }
+      if (s.includes('vigencia_examen_ingreso_meses') && s.includes('FROM empresas')) {
+        return [[{
+          vigencia_examen_ingreso_meses: 12,
+          vigencia_curso_alturas_meses: 12,
+          dias_aviso_vencimiento_sst: 30
+        }]];
+      }
+      if (s.includes('FROM trabajadores t') && s.includes('fecha_examen_ingreso')) {
+        return [workersMock];
+      }
+      return [[]];
+    };
+
+    try {
+      // 1. Encargado recibe 403 en ambos endpoints
+      const encRepRes = await fetch(`${baseUrl}/api/reportes/vigencias-sst`, {
+        headers: { Authorization: `Bearer ${encToken}` }
+      });
+      assert.equal(encRepRes.status, 403);
+
+      const encExpRes = await fetch(`${baseUrl}/api/reportes/vigencias-sst/exportar`, {
+        headers: { Authorization: `Bearer ${encToken}` }
+      });
+      assert.equal(encExpRes.status, 403);
+
+      // 2. Inspector SST recibe 403 si consulta obra ajena y 200 en su obra asignada
+      const sstAjenaRes = await fetch(`${baseUrl}/api/reportes/vigencias-sst?obra_id=999`, {
+        headers: { Authorization: `Bearer ${sstToken}` }
+      });
+      assert.equal(sstAjenaRes.status, 403);
+
+      const sstOkRes = await fetch(`${baseUrl}/api/reportes/vigencias-sst?obra_id=10`, {
+        headers: { Authorization: `Bearer ${sstToken}` }
+      });
+      assert.equal(sstOkRes.status, 200);
+
+      // 3. Administrador obtiene clasificación exacta, exclusión de retirados en SQL, resumen y orden de prioridad
+      const adminRes = await fetch(`${baseUrl}/api/reportes/vigencias-sst`, {
+        headers: { Authorization: `Bearer ${adminToken}` }
+      });
+      assert.equal(adminRes.status, 200);
+      const adminBody = await adminRes.json();
+      assert.equal(adminBody.ok, true);
+      assert.deepEqual(adminBody.data.configuracion, {
+        vigencia_examen_ingreso_meses: 12,
+        vigencia_curso_alturas_meses: 12,
+        dias_aviso_vencimiento_sst: 30
+      });
+      assert.equal(adminBody.data.resumen.total_activos, 4);
+      assert.equal(adminBody.data.resumen.con_vencidos, 1);
+      assert.equal(adminBody.data.resumen.con_proximos, 1);
+      assert.equal(adminBody.data.resumen.al_dia, 1);
+      assert.equal(adminBody.data.resumen.sin_fecha, 1);
+      assert.deepEqual(adminBody.data.resumen.examen, {
+        vencidos: 0,
+        proximos: 1,
+        vigentes: 2,
+        sin_fecha: 1
+      });
+      assert.deepEqual(adminBody.data.resumen.alturas, {
+        vencidos: 1,
+        proximos: 0,
+        vigentes: 2,
+        sin_fecha: 1
+      });
+      // Orden por prioridad SST: vencido -> proximo -> sin_fecha -> vigente
+      assert.deepEqual(
+        adminBody.data.trabajadores.map((t) => t.estado_general),
+        ['vencido', 'proximo', 'sin_fecha', 'vigente']
+      );
+      assert.ok(
+        sqlLog.some(
+          (q) =>
+            q.sql.includes("t.estado = 'activo'") &&
+            q.sql.includes('t.fecha_retiro IS NULL OR t.fecha_retiro > ?')
+        )
+      );
+
+      // 4. Filtro estado=atencion devuelve vencido + proximo; tipo_documento=curso_alturas&estado=vencido devuelve solo Diana
+      const atencionRes = await fetch(`${baseUrl}/api/reportes/vigencias-sst?estado=atencion`, {
+        headers: { Authorization: `Bearer ${adminToken}` }
+      });
+      assert.equal(atencionRes.status, 200);
+      const atencionBody = await atencionRes.json();
+      assert.equal(atencionBody.data.trabajadores.length, 2);
+      assert.deepEqual(
+        atencionBody.data.trabajadores.map((t) => t.estado_general),
+        ['vencido', 'proximo']
+      );
+
+      const alturasVencRes = await fetch(
+        `${baseUrl}/api/reportes/vigencias-sst?tipo_documento=curso_alturas&estado=vencido`,
+        { headers: { Authorization: `Bearer ${adminToken}` } }
+      );
+      assert.equal(alturasVencRes.status, 200);
+      const alturasVencBody = await alturasVencRes.json();
+      assert.equal(alturasVencBody.data.trabajadores.length, 1);
+      assert.equal(alturasVencBody.data.trabajadores[0].cedula, '1004');
+
+      // 5. Exportación Excel .xlsx válida con encabezados, datos y hoja Regla Vigente
+      const expRes = await fetch(`${baseUrl}/api/reportes/vigencias-sst/exportar?estado=atencion`, {
+        headers: { Authorization: `Bearer ${adminToken}` }
+      });
+      assert.equal(expRes.status, 200);
+      assert.match(
+        expRes.headers.get('content-type') || '',
+        /application\/vnd\.openxmlformats-officedocument\.spreadsheetml\.sheet/
+      );
+      assert.match(
+        expRes.headers.get('content-disposition') || '',
+        /attachment; filename="reporte-vigencias-sst-\d{4}-\d{2}-\d{2}\.xlsx"/
+      );
+
+      const arrayBuf = await expRes.arrayBuffer();
+      const wb = new ExcelJS.Workbook();
+      await wb.xlsx.load(Buffer.from(arrayBuf));
+      const sheet = wb.getWorksheet('Vigencias SST');
+      assert.ok(sheet);
+      assert.equal(sheet.views?.[0]?.state, 'frozen');
+      assert.equal(sheet.views?.[0]?.ySplit, 1);
+      assert.ok(sheet.autoFilter);
+      // 1 fila encabezado + 2 trabajadores filtrados (atencion)
+      assert.equal(sheet.rowCount, 3);
+      assert.equal(sheet.getRow(1).getCell(1).value, 'Trabajador');
+      assert.equal(sheet.getRow(2).getCell(1).value, 'Diana Vencida');
+      assert.equal(sheet.getRow(2).getCell(11).value, 'Vencido');
+      assert.ok(wb.getWorksheet('Regla Vigente'));
+    } finally {
+      db.query = origQuery;
+    }
+  });
 });

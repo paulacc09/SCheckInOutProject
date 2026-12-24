@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
-import { Loader2 } from "lucide-react";
+import { Loader2, FileBarChart2, ShieldCheck } from "lucide-react";
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
 import TopBar from "../../components/TopBar";
 import PaginationBar from "../../components/PaginationBar";
 import FlashBanner from "../../components/FlashBanner";
 import EmptyState from "../../components/EmptyState";
+import ReporteVigenciasSST from "../../components/ReporteVigenciasSST";
 import { paginate } from "../../services/pagination";
 import * as reportesService from "../../services/reportesService";
 import api from "../../api/axios";
@@ -39,6 +40,7 @@ function formatearValor(v) {
 }
 
 export default function Reportes() {
+  const [seccion, setSeccion] = useState("asistencia");
   const [obra, setObra] = useState("");
   const [estado, setEstado] = useState("");
   const [fi, setFi] = useState("");
@@ -179,14 +181,49 @@ export default function Reportes() {
     <>
       <TopBar title="Gestión Reportes" />
       <div className="p-6 space-y-4 bg-slate-50/50 min-h-full">
-        <div className="flex flex-wrap gap-2 justify-end">
-          <button type="button" className={btnExport} style={btnExportStyle} onClick={exportCSV}>
-            Exportar CSV
-          </button>
-          <button type="button" className={btnExport} style={btnExportStyle} onClick={exportPDF}>
-            Exportar PDF
-          </button>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-1">
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => setSeccion("asistencia")}
+              className={`inline-flex items-center gap-2 px-4 py-2 text-sm font-medium border-b-2 -mb-1.5 transition-colors ${
+                seccion === "asistencia"
+                  ? "border-[#1e3a6e] text-[#1e3a6e]"
+                  : "border-transparent text-slate-500 hover:text-slate-700"
+              }`}
+            >
+              <FileBarChart2 className="w-4 h-4" />
+              Asistencia y Horas
+            </button>
+            <button
+              type="button"
+              onClick={() => setSeccion("vigencias_sst")}
+              className={`inline-flex items-center gap-2 px-4 py-2 text-sm font-medium border-b-2 -mb-1.5 transition-colors ${
+                seccion === "vigencias_sst"
+                  ? "border-[#1e3a6e] text-[#1e3a6e]"
+                  : "border-transparent text-slate-500 hover:text-slate-700"
+              }`}
+            >
+              <ShieldCheck className="w-4 h-4" />
+              Exámenes y Curso de Alturas (SST)
+            </button>
+          </div>
+          {seccion === "asistencia" && (
+            <div className="flex flex-wrap gap-2">
+              <button type="button" className={btnExport} style={btnExportStyle} onClick={exportCSV}>
+                Exportar CSV
+              </button>
+              <button type="button" className={btnExport} style={btnExportStyle} onClick={exportPDF}>
+                Exportar PDF
+              </button>
+            </div>
+          )}
         </div>
+
+        {seccion === "vigencias_sst" ? (
+          <ReporteVigenciasSST obras={obrasOpts} rol="administrador" />
+        ) : (
+          <>
         {flash && <FlashBanner type={flash.type === "error" ? "error" : "ok"} message={flash.message} onClose={() => setFlash(null)} />}
 
         <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
@@ -298,6 +335,8 @@ export default function Reportes() {
               </table>
             </div>
             {trabajadores.length > 0 && <PaginationBar page={safePage} totalPages={totalPages} onChange={setPage} />}
+          </>
+        )}
           </>
         )}
       </div>

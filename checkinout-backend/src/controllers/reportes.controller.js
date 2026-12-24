@@ -7,6 +7,15 @@ const {
   obtenerObrasAsignadasUsuario,
   usuarioTieneAccesoAObra
 } = require('../utils/obrasUsuario');
+const {
+  DEFAULT_VIGENCIA_EXAMEN_MESES,
+  DEFAULT_VIGENCIA_ALTURAS_MESES,
+  DEFAULT_DIAS_AVISO_SST,
+  normalizarFechaIso,
+  fechaHoyColombiaIso,
+  evaluarDocumentoSST
+} = require('../services/vencimientosSst.service');
+const { generarExcelVigenciasSST } = require('../utils/vigenciasSstExcel');
 
 const resolverObraReporte = async (req, obraIdRaw) => {
   const obraStr = obraIdRaw != null && String(obraIdRaw).trim() !== '' ? String(obraIdRaw).trim() : null;
@@ -562,10 +571,339 @@ const exportarReporte = async (req, res) => {
   }
 };
 
+const ROLES_REPORTE_VIGENCIAS_SST = new Set(['administrador', 'inspector_sst']);
+const PRIORIDAD_ESTADO_SST = {
+  vencido: 0,
+  proximo: 1,
+  sin_fecha: 2,
+  vigente: 3
+};
+
+const evaluarCampoDocumentoSST = (fechaRaw, vigenciaMeses, diasAviso, hoyIso) => {
+  const fecha = normalizarFechaIso(fechaRaw);
+  if (!fecha) {
+    return {
+      fecha: null,
+      fecha_vencimiento: null,
+      dias_restantes: null,
+      estado: 'sin_fecha'
+    };
+  }
+  const ev = evaluarDocumentoSST({
+    fechaRealizacion: fecha,
+    vigenciaMeses,
+    diasAviso,
+    hoyIso
+  });
+  if (!ev) {
+    return {
+      fecha: null,
+      fecha_vencimiento: null,
+      dias_restantes: null,
+      estado: 'sin_fecha'
+    };
+  }
+  return {
+    fecha,
+    fecha_vencimiento: ev.fechaVencimiento,
+    dias_restantes: ev.diasRestantes,
+    estado: ev.estado
+  };
+};
+
+const peorEstadoSST = (estadoA, estadoB) => {
+  const pA = PRIORIDAD_ESTADO_SST[estadoA] ?? 3;
+  const pB = PRIORIDAD_ESTADO_SST[estadoB] ?? 3;
+  return pA <= pB ? estadoA : estadoB;
+};
+
+const diasOrdenSST = (item, tipoDocumento) => {
+  if (tipoDocumento === 'examen_ingreso') {
+    return typeof item.examen_ingreso.dias_restantes === 'number'
+      ? item.examen_ingreso.dias_restantes
+      : Number.POSITIVE_INFINITY;
+  }
+  if (tipoDocumento === 'curso_alturas') {
+    return typeof item.curso_alturas.dias_restantes === 'number'
+      ? item.curso_alturas.dias_restantes
+      : Number.POSITIVE_INFINITY;
+  }
+  const d1 = typeof item.examen_ingreso.dias_restantes === 'number'
+    ? item.examen_ingreso.dias_restantes
+    : Number.POSITIVE_INFINITY;
+  const d2 = typeof item.curso_alturas.dias_restantes === 'number'
+    ? item.curso_alturas.dias_restantes
+    : Number.POSITIVE_INFINITY;
+  return Math.min(d1, d2);
+};
+
+const crearResumenVacioSST = () => ({
+  total_activos: 0,
+  con_vencidos: 0,
+  con_proximos: 0,
+  al_dia: 0,
+  sin_fecha: 0,
+  examen: { vencidos: 0, proximos: 0, vigentes: 0, sin_fecha: 0 },
+  alturas: { vencidos: 0, proximos: 0, vigentes: 0, sin_fecha: 0 }
+});
+
+const obtenerDatosVigenciasSST = async (req) => {
+  const rol = req.usuario?.rol;
+  const empresaId = req.usuario?.empresa_id;
+  if (!ROLES_REPORTE_VIGENCIAS_SST.has(rol)) {
+    return { status: 403, message: 'Solo administrador e inspector SST pueden consultar este reporte.' };
+  }
+
+  const obraIdRaw = req.query.obra_id != null && String(req.query.obra_id).trim() !== ''
+    ? String(req.query.obra_id).trim()
+    : null;
+  const estadoFiltro = String(req.query.estado || 'todos').trim().toLowerCase();
+  const tipoDocumento = String(req.query.tipo_documento || 'ambos').trim().toLowerCase();
+  const busqueda = String(req.query.busqueda || req.query.q || '').trim().toLowerCase();
+  const hoyIso = fechaHoyColombiaIso();
+
+  let obrasPermitidasIds = null;
+  if (rol === 'inspector_sst') {
+    if (obraIdRaw) {
+      const tieneAcceso = await usuarioTieneAccesoAObra(db, {
+        usuarioId: req.usuario.id,
+        empresaId,
+        rol,
+        obraId: obraIdRaw
+      });
+      if (!tieneAcceso) {
+        return { status: 403, message: 'No tienes acceso a esta obra.' };
+      }
+    } else {
+      const obras = await obtenerObrasAsignadasUsuario(db, {
+        usuarioId: req.usuario.id,
+        empresaId,
+        rol
+      });
+      obrasPermitidasIds = obras.map((o) => Number(o.id)).filter((n) => Number.isInteger(n) && n > 0);
+    }
+  }
+
+  const [empRows] = await db.query(
+    `SELECT vigencia_examen_ingreso_meses,
+            vigencia_curso_alturas_meses,
+            dias_aviso_vencimiento_sst
+     FROM empresas
+     WHERE id = ?
+     LIMIT 1`,
+    [empresaId]
+  );
+  const emp = empRows?.[0] || {};
+  const configuracion = {
+    vigencia_examen_ingreso_meses: Number(emp.vigencia_examen_ingreso_meses || DEFAULT_VIGENCIA_EXAMEN_MESES),
+    vigencia_curso_alturas_meses: Number(emp.vigencia_curso_alturas_meses || DEFAULT_VIGENCIA_ALTURAS_MESES),
+    dias_aviso_vencimiento_sst: Number(emp.dias_aviso_vencimiento_sst || DEFAULT_DIAS_AVISO_SST)
+  };
+
+  if (rol === 'inspector_sst' && !obraIdRaw && (!obrasPermitidasIds || obrasPermitidasIds.length === 0)) {
+    return {
+      status: 200,
+      data: {
+        fecha_corte: hoyIso,
+        configuracion,
+        resumen: crearResumenVacioSST(),
+        trabajadores: []
+      }
+    };
+  }
+
+  let sql = `
+    SELECT t.id,
+           t.nombre,
+           t.apellido,
+           t.cedula,
+           t.fecha_examen_ingreso,
+           t.fecha_curso_alturas,
+           a.obra_id,
+           o.nombre AS obra_nombre
+    FROM trabajadores t
+    LEFT JOIN (
+      SELECT a1.trabajador_id, a1.obra_id
+      FROM asignaciones a1
+      INNER JOIN (
+        SELECT trabajador_id, MAX(id) AS max_id
+        FROM asignaciones
+        WHERE estado = 'activo'
+        GROUP BY trabajador_id
+      ) a2 ON a2.max_id = a1.id
+    ) a ON a.trabajador_id = t.id
+    LEFT JOIN obras o ON o.id = a.obra_id AND o.empresa_id = t.empresa_id
+    WHERE t.empresa_id = ?
+      AND t.estado = 'activo'
+      AND (t.fecha_retiro IS NULL OR t.fecha_retiro > ?)
+  `;
+  const params = [empresaId, hoyIso];
+
+  if (obraIdRaw) {
+    sql += ' AND a.obra_id = ?';
+    params.push(Number(obraIdRaw));
+  } else if (obrasPermitidasIds && obrasPermitidasIds.length > 0) {
+    sql += ` AND a.obra_id IN (${obrasPermitidasIds.map(() => '?').join(',')})`;
+    params.push(...obrasPermitidasIds);
+  }
+
+  sql += ' ORDER BY t.nombre ASC, t.apellido ASC, t.id ASC';
+
+  const [rows] = await db.query(sql, params);
+
+  const resumen = crearResumenVacioSST();
+  const evaluados = (Array.isArray(rows) ? rows : []).map((row) => {
+    const examen_ingreso = evaluarCampoDocumentoSST(
+      row.fecha_examen_ingreso,
+      configuracion.vigencia_examen_ingreso_meses,
+      configuracion.dias_aviso_vencimiento_sst,
+      hoyIso
+    );
+    const curso_alturas = evaluarCampoDocumentoSST(
+      row.fecha_curso_alturas,
+      configuracion.vigencia_curso_alturas_meses,
+      configuracion.dias_aviso_vencimiento_sst,
+      hoyIso
+    );
+    const estado_general = peorEstadoSST(examen_ingreso.estado, curso_alturas.estado);
+    const nombre_completo = `${row.nombre || ''} ${row.apellido || ''}`.trim();
+
+    resumen.total_activos++;
+    if (estado_general === 'vencido') resumen.con_vencidos++;
+    else if (estado_general === 'proximo') resumen.con_proximos++;
+    else if (estado_general === 'sin_fecha') resumen.sin_fecha++;
+    else resumen.al_dia++;
+
+    if (examen_ingreso.estado === 'vencido') resumen.examen.vencidos++;
+    else if (examen_ingreso.estado === 'proximo') resumen.examen.proximos++;
+    else if (examen_ingreso.estado === 'vigente') resumen.examen.vigentes++;
+    else resumen.examen.sin_fecha++;
+
+    if (curso_alturas.estado === 'vencido') resumen.alturas.vencidos++;
+    else if (curso_alturas.estado === 'proximo') resumen.alturas.proximos++;
+    else if (curso_alturas.estado === 'vigente') resumen.alturas.vigentes++;
+    else resumen.alturas.sin_fecha++;
+
+    return {
+      id: row.id,
+      nombre: row.nombre || '',
+      apellido: row.apellido || '',
+      nombre_completo,
+      cedula: row.cedula || '',
+      obra_id: row.obra_id ?? null,
+      obra_nombre: row.obra_nombre || null,
+      examen_ingreso,
+      curso_alturas,
+      estado_general
+    };
+  });
+
+  const tipoDocValido = ['ambos', 'examen_ingreso', 'curso_alturas'].includes(tipoDocumento)
+    ? tipoDocumento
+    : 'ambos';
+
+  const filtrados = evaluados.filter((item) => {
+    if (busqueda) {
+      const texto = `${item.nombre_completo} ${item.cedula} ${item.obra_nombre || ''}`.toLowerCase();
+      if (!texto.includes(busqueda)) return false;
+    }
+
+    const estadoObjetivo =
+      tipoDocValido === 'examen_ingreso'
+        ? item.examen_ingreso.estado
+        : tipoDocValido === 'curso_alturas'
+          ? item.curso_alturas.estado
+          : item.estado_general;
+
+    if (!estadoFiltro || estadoFiltro === 'todos') return true;
+    if (estadoFiltro === 'atencion') {
+      return estadoObjetivo === 'vencido' || estadoObjetivo === 'proximo';
+    }
+    return estadoObjetivo === estadoFiltro;
+  });
+
+  filtrados.sort((a, b) => {
+    const estA =
+      tipoDocValido === 'examen_ingreso'
+        ? a.examen_ingreso.estado
+        : tipoDocValido === 'curso_alturas'
+          ? a.curso_alturas.estado
+          : a.estado_general;
+    const estB =
+      tipoDocValido === 'examen_ingreso'
+        ? b.examen_ingreso.estado
+        : tipoDocValido === 'curso_alturas'
+          ? b.curso_alturas.estado
+          : b.estado_general;
+
+    const pA = PRIORIDAD_ESTADO_SST[estA] ?? 3;
+    const pB = PRIORIDAD_ESTADO_SST[estB] ?? 3;
+    if (pA !== pB) return pA - pB;
+
+    const dA = diasOrdenSST(a, tipoDocValido);
+    const dB = diasOrdenSST(b, tipoDocValido);
+    if (dA !== dB) return dA - dB;
+
+    return a.nombre_completo.localeCompare(b.nombre_completo, 'es');
+  });
+
+  return {
+    status: 200,
+    data: {
+      fecha_corte: hoyIso,
+      configuracion,
+      resumen,
+      trabajadores: filtrados
+    }
+  };
+};
+
+const reporteVigenciasSST = async (req, res) => {
+  try {
+    const resultado = await obtenerDatosVigenciasSST(req);
+    if (resultado.status !== 200) {
+      return error(res, resultado.message, resultado.status);
+    }
+    return success(res, resultado.data);
+  } catch (err) {
+    return error(res, err.message, 500);
+  }
+};
+
+const exportarVigenciasSST = async (req, res) => {
+  try {
+    const resultado = await obtenerDatosVigenciasSST(req);
+    if (resultado.status !== 200) {
+      return error(res, resultado.message, resultado.status);
+    }
+
+    const workbook = await generarExcelVigenciasSST(
+      resultado.data.trabajadores,
+      resultado.data.configuracion
+    );
+    const fechaArchivo = resultado.data.fecha_corte || fechaHoyColombiaIso();
+
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    );
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="reporte-vigencias-sst-${fechaArchivo}.xlsx"`
+    );
+    await workbook.xlsx.write(res);
+    return res.end();
+  } catch (err) {
+    return error(res, err.message, 500);
+  }
+};
+
 module.exports = {
   asistenciaDiaria,
   ausencias,
   horasTrabajadas,
   exportarReporte,
   generarResumen,
+  reporteVigenciasSST,
+  exportarVigenciasSST,
 };

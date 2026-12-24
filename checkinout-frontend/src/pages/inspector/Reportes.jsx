@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 import { useAuth } from "../../context/AuthContext";
 import { normalizarListaObras, obtenerObraAsignada } from "../../utils/obraAsignada";
-import { Loader2, AlertCircle, FileBarChart2, Download } from "lucide-react";
+import { Loader2, AlertCircle, FileBarChart2, Download, ShieldCheck } from "lucide-react";
 import api from "../../api/axios";
 import TopBar from "../../components/TopBar";
 import EmptyState from "../../components/EmptyState";
+import ReporteVigenciasSST from "../../components/ReporteVigenciasSST";
 
 const csvCell = (v) => {
   if (v === null || v === undefined) return "";
@@ -41,6 +42,7 @@ const TIPOS = [
 
 export default function Reportes() {
   const { usuario } = useAuth();
+  const [seccion, setSeccion] = useState("asistencia");
   const [tipo, setTipo] = useState("asistencia");
   const [fechaInicio, setFechaInicio] = useState(() => new Date().toISOString().slice(0, 10));
   const [fechaFin, setFechaFin] = useState(() => new Date().toISOString().slice(0, 10));
@@ -112,8 +114,39 @@ export default function Reportes() {
 
   return (
     <>
-      <TopBar title="Reportes" subtitle="Consulta reportes de tu obra" />
+      <TopBar title="Reportes" subtitle="Consulta reportes de asistencia y vigencias SST de tu obra" />
       <div className="p-6 space-y-4">
+        <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-1">
+          <button
+            type="button"
+            onClick={() => setSeccion("asistencia")}
+            className={`inline-flex items-center gap-2 px-4 py-2 text-sm font-medium border-b-2 -mb-1.5 transition-colors ${
+              seccion === "asistencia"
+                ? "border-[#1e3a6e] text-[#1e3a6e]"
+                : "border-transparent text-slate-500 hover:text-slate-700"
+            }`}
+          >
+            <FileBarChart2 className="w-4 h-4" />
+            Asistencia, Ausencias y Horas
+          </button>
+          <button
+            type="button"
+            onClick={() => setSeccion("vigencias_sst")}
+            className={`inline-flex items-center gap-2 px-4 py-2 text-sm font-medium border-b-2 -mb-1.5 transition-colors ${
+              seccion === "vigencias_sst"
+                ? "border-[#1e3a6e] text-[#1e3a6e]"
+                : "border-transparent text-slate-500 hover:text-slate-700"
+            }`}
+          >
+            <ShieldCheck className="w-4 h-4" />
+            Exámenes y Curso de Alturas (SST)
+          </button>
+        </div>
+
+        {seccion === "vigencias_sst" ? (
+          <ReporteVigenciasSST obras={obras} rol="inspector_sst" />
+        ) : (
+          <>
         <form onSubmit={generar} className="card card-body grid grid-cols-1 md:grid-cols-4 gap-3 items-end">
           <div>
             <label className="label">Tipo de reporte</label>
@@ -189,6 +222,8 @@ export default function Reportes() {
               </table>
             </div>
           </div>
+        )}
+          </>
         )}
       </div>
     </>

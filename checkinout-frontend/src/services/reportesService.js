@@ -26,3 +26,24 @@ export async function generar(filtros = {}) {
     return { ok: false, message };
   }
 }
+
+export async function obtenerVigenciasSST(params = {}) {
+  try {
+    const res = await api.get("/reportes/vigencias-sst", { params });
+    return { ok: true, data: res.data.data };
+  } catch (err) {
+    const message =
+      err.response?.data?.message ||
+      err.response?.data?.mensaje ||
+      err.message ||
+      "No se pudo cargar el reporte de vigencias SST";
+    return { ok: false, message };
+  }
+}
+
+export function exportarVigenciasSSTExcel(params = {}) {
+  return api.get("/reportes/vigencias-sst/exportar", {
+    params,
+    responseType: "blob",
+  });
+}
