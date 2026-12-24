@@ -7,6 +7,7 @@ import {
   FileSpreadsheet,
   HelpCircle,
   Loader2,
+  Pencil,
   Search,
   ShieldCheck,
   Users,
@@ -122,8 +123,14 @@ function CeldaDocumento({ doc }) {
   );
 }
 
-export default function ReporteVigenciasSST({ obras = [], rol = "administrador" }) {
+export default function ReporteVigenciasSST({
+  obras = [],
+  rol = "administrador",
+  onEditarFechas = null,
+  refreshKey = 0,
+}) {
   const esInspector = rol === "inspector_sst";
+  const puedeEditar = typeof onEditarFechas === "function";
   const [obraId, setObraId] = useState("");
   const [estado, setEstado] = useState("todos");
   const [tipoDocumento, setTipoDocumento] = useState("ambos");
@@ -186,7 +193,7 @@ export default function ReporteVigenciasSST({ obras = [], rol = "administrador" 
       void cargar(queryParams);
     }, busqueda.trim() ? 250 : 0);
     return () => window.clearTimeout(t);
-  }, [cargar, queryParams, busqueda]);
+  }, [cargar, queryParams, busqueda, refreshKey]);
 
   useEffect(() => {
     setPage(1);
@@ -577,6 +584,7 @@ export default function ReporteVigenciasSST({ obras = [], rol = "administrador" 
                   <th>Obra</th>
                   <th>Examen de ingreso</th>
                   <th>Curso de alturas</th>
+                  {puedeEditar && <th className="text-right">Acciones</th>}
                 </tr>
               </thead>
               <tbody>
@@ -597,6 +605,19 @@ export default function ReporteVigenciasSST({ obras = [], rol = "administrador" 
                     <td>
                       <CeldaDocumento doc={t.curso_alturas} />
                     </td>
+                    {puedeEditar && (
+                      <td className="text-right">
+                        <button
+                          type="button"
+                          onClick={() => onEditarFechas(t)}
+                          className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-600 hover:text-[#1e3a6e] transition-colors"
+                          title="Actualizar fechas SST"
+                          aria-label={`Actualizar fechas SST de ${t.nombre_completo || "trabajador"}`}
+                        >
+                          <Pencil className="w-4 h-4" />
+                        </button>
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>

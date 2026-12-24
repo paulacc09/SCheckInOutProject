@@ -2458,4 +2458,79 @@ describe('SCheckInOut Backend Smoke Tests', () => {
       db.query = origQuery;
     }
   });
+
+  test('PATCH /api/trabajadores/:id/fechas-sst restringe a admin, valida fechas YYYY-MM-DD y actualiza solo las 2 columnas SST', async () => {
+    const db = require('../src/config/db');
+    const origQuery = db.query.bind(db);
+
+    const adminToken = jwt.sign(
+      { id: 1, rol: 'administrador', empresa_id: 1, email: 'admin@valto.com' },
+      process.env.JWT_SECRET,
+      { expiresIn: '1h' }
+    );
+    const sstToken = jwt.sign(
+      { id: 15, rol: 'inspector_sst', empresa_id: 1, email: 'sst@valto.com' },
+      process.env.JWT_SECRET,
+      { expiresIn: '1h' }
+    );
+
+    // 1. No-admin recibe 403
+    const forbRes = await fetch(`${baseUrl}/api/trabajadores/10/fechas-sst`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sstToken}` },
+      body: JSON.stringify({ fecha_examen_ingreso: '2025-06-01', fecha_curso_alturas: '2025-07-01' })
+    });
+    assert.equal(forbRes.status, 403);
+
+    // 2. Fechas inválidas reciben 400
+    const badExamenRes = await fetch(`${baseUrl}/api/trabajadores/10/fechas-sst`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ fecha_examen_ingreso: '2025-02-30', fecha_curso_alturas: '' })
+    });
+    assert.equal(badExamenRes.status, 400);
+
+    const badAlturasRes = await fetch(`${baseUrl}/api/trabajadores/10/fechas-sst`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ fecha_examen_ingreso: '2025-06-01', fecha_curso_alturas: '01/06/2025' })
+    });
+    assert.equal(badAlturasRes.status, 400);
+
+    // 3. Actualización válida actualiza solo fecha_examen_ingreso y fecha_curso_alturas
+    const updates = [];
+    db.query = async (sql, params) => {
+      updates.push({ sql: String(sql).replace(/\s+/g, ' ').trim(), params });
+      if (Number(params[2]) === 999) return [{ affectedRows: 0 }];
+      return [{ affectedRows: 1 }];
+    };
+
+    try {
+      const notFoundRes = await fetch(`${baseUrl}/api/trabajadores/999/fechas-sst`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ fecha_examen_ingreso: '2025-06-01', fecha_curso_alturas: null })
+      });
+      assert.equal(notFoundRes.status, 404);
+
+      const okRes = await fetch(`${baseUrl}/api/trabajadores/10/fechas-sst`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ fecha_examen_ingreso: '2025-06-01', fecha_curso_alturas: '' })
+      });
+      assert.equal(okRes.status, 200);
+      const okBody = await okRes.json();
+      assert.equal(okBody.ok, true);
+      assert.equal(okBody.data.id, 10);
+      assert.equal(okBody.data.fecha_examen_ingreso, '2025-06-01');
+      assert.equal(okBody.data.fecha_curso_alturas, null);
+
+      const upd = updates.find((u) => u.params[2] === 10);
+      assert.ok(upd);
+      assert.match(upd.sql, /^UPDATE trabajadores SET fecha_examen_ingreso = \?, fecha_curso_alturas = \? WHERE id = \? AND empresa_id = \?$/);
+      assert.deepEqual(upd.params, ['2025-06-01', null, 10, 1]);
+    } finally {
+      db.query = origQuery;
+    }
+  });
 });

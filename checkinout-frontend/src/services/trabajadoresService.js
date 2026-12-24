@@ -15,6 +15,10 @@ export function eliminarTrabajador(id) {
   return api.delete(`/trabajadores/${encodeURIComponent(Number(id))}`);
 }
 
+export function actualizarFechasSST(id, payload) {
+  return api.patch(`/trabajadores/${encodeURIComponent(Number(id))}/fechas-sst`, payload);
+}
+
 export function fechaHoyIso() {
   try {
     return new Intl.DateTimeFormat("en-CA", {

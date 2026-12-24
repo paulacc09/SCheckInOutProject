@@ -1557,11 +1557,67 @@ const eliminar = async (req, res) => {
   }
 };
 
+const actualizarFechasSST = async (req, res) => {
+  if (req.usuario?.rol !== 'administrador') {
+    return error(res, 'Solo el administrador puede actualizar las fechas SST.', 403);
+  }
+
+  const empresaId = req.usuario.empresa_id;
+  const trabajadorId = Number(req.params.id);
+  if (!Number.isInteger(trabajadorId) || trabajadorId <= 0) {
+    return error(res, 'ID de trabajador inválido.', 400);
+  }
+
+  const rawExamen = req.body?.fecha_examen_ingreso;
+  const rawAlturas = req.body?.fecha_curso_alturas;
+
+  const examenStr = rawExamen == null ? '' : String(rawExamen).trim();
+  const alturasStr = rawAlturas == null ? '' : String(rawAlturas).trim();
+
+  if (examenStr && !esFechaValidaIso(examenStr)) {
+    return error(res, 'La fecha de examen de ingreso debe tener formato válido YYYY-MM-DD.', 400);
+  }
+  if (alturasStr && !esFechaValidaIso(alturasStr)) {
+    return error(res, 'La fecha de curso de alturas debe tener formato válido YYYY-MM-DD.', 400);
+  }
+
+  const fechaExamenFinal = examenStr || null;
+  const fechaAlturasFinal = alturasStr || null;
+
+  try {
+    const [result] = await db.query(
+      `UPDATE trabajadores
+       SET fecha_examen_ingreso = ?, fecha_curso_alturas = ?
+       WHERE id = ? AND empresa_id = ?`,
+      [fechaExamenFinal, fechaAlturasFinal, trabajadorId, empresaId]
+    );
+    if (!result.affectedRows) {
+      return error(res, 'Trabajador no encontrado', 404);
+    }
+
+    if (process.env.SKIP_DB_INIT_CHECK !== 'true') {
+      verificarVencimientosSST(empresaId, { trabajadorId }).catch((sstErr) => {
+        console.error('⚠️ Error evaluando vencimientos SST al actualizar fechas:', sstErr.message);
+      });
+    }
+
+    return success(res, {
+      id: trabajadorId,
+      fecha_examen_ingreso: fechaExamenFinal,
+      fecha_curso_alturas: fechaAlturasFinal,
+      mensaje: 'Fechas SST actualizadas correctamente'
+    });
+  } catch (err) {
+    return error(res, err.message, 500);
+  }
+};
+
 module.exports = {
   listar,
   obtener,
   crear,
   actualizar,
+  actualizarFechasSST,
   cambiarEstado,
   eliminar,
   buscarPorCedula,

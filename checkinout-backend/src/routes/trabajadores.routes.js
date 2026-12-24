@@ -5,6 +5,7 @@ const {
   obtener,
   crear,
   actualizar,
+  actualizarFechasSST,
   cambiarEstado,
   eliminar,
   buscarPorCedula,
@@ -50,6 +51,7 @@ router.post('/identificar-rostro', identificarPorDescriptor);
 router.get('/:id', obtener);
 router.post('/', crear);
 router.put('/:id', actualizar);
+router.patch('/:id/fechas-sst', actualizarFechasSST);
 router.patch('/:id/estado', cambiarEstado);
 router.patch('/:id/descriptor', guardarDescriptor);
 router.delete('/:id', eliminar);

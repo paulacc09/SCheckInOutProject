@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Loader2, Pencil, Search } from "lucide-react";
+import { FileText, Loader2, Pencil, Search, ShieldCheck } from "lucide-react";
 import TopBar from "../../components/TopBar";
 import Modal from "../../components/Modal";
 import PaginationBar from "../../components/PaginationBar";
 import FlashBanner from "../../components/FlashBanner";
 import SortTh from "../../components/SortTh";
+import ReporteVigenciasSST from "../../components/ReporteVigenciasSST";
 import { paginate } from "../../services/pagination";
 import * as documentosService from "../../services/documentosService";
+import { actualizarFechasSST } from "../../services/trabajadoresService";
 import { useSortable } from "../../hooks/useSortable";
 import { useAuth } from "../../context/AuthContext";
+import { normalizarListaObras } from "../../utils/obraAsignada";
 import api from "../../api/axios";
 
 const PAGE_SIZE = 8;
@@ -36,7 +39,16 @@ function badgeEstado(estado) {
 
 export default function Documentos({ readOnly = false }) {
   const { usuario } = useAuth();
-  const isReadOnly = Boolean(readOnly || usuario?.rol === "inspector_sst");
+  const esInspector = usuario?.rol === "inspector_sst";
+  const isReadOnly = Boolean(readOnly || esInspector);
+  const [seccion, setSeccion] = useState("vigencias_sst");
+  const [obrasOpts, setObrasOpts] = useState([]);
+  const [sstRefreshKey, setSstRefreshKey] = useState(0);
+  const [sstEditando, setSstEditando] = useState(null);
+  const [sstForm, setSstForm] = useState({ fecha_examen_ingreso: "", fecha_curso_alturas: "" });
+  const [sstSaving, setSstSaving] = useState(false);
+  const [sstError, setSstError] = useState("");
+
   const [tab, setTab] = useState("Todos");
   const [q, setQ] = useState("");
   const [estadoFiltro, setEstadoFiltro] = useState("");
@@ -91,6 +103,22 @@ export default function Documentos({ readOnly = false }) {
   useEffect(() => {
     cargar();
   }, [cargar]);
+
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      try {
+        const res = await api.get("/obras");
+        if (!alive) return;
+        setObrasOpts(normalizarListaObras(res.data));
+      } catch {
+        if (alive) setObrasOpts([]);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [usuario?.id]);
 
   useEffect(() => {
     setTiposOpts(documentosService.getTiposOpciones());
@@ -254,13 +282,59 @@ export default function Documentos({ readOnly = false }) {
     await cargar();
   };
 
+  const abrirEditarFechasSST = (trabajador) => {
+    if (isReadOnly || !trabajador?.id) return;
+    setSstEditando(trabajador);
+    setSstError("");
+    setSstForm({
+      fecha_examen_ingreso: trabajador?.examen_ingreso?.fecha || "",
+      fecha_curso_alturas: trabajador?.curso_alturas?.fecha || "",
+    });
+  };
+
+  const cerrarEditarFechasSST = () => {
+    if (sstSaving) return;
+    setSstEditando(null);
+    setSstError("");
+  };
+
+  const guardarFechasSST = async (ev) => {
+    ev.preventDefault();
+    if (!sstEditando?.id) return;
+    setSstSaving(true);
+    setSstError("");
+    try {
+      await actualizarFechasSST(sstEditando.id, {
+        fecha_examen_ingreso: sstForm.fecha_examen_ingreso || null,
+        fecha_curso_alturas: sstForm.fecha_curso_alturas || null,
+      });
+      const nombre = sstEditando.nombre_completo || "el trabajador";
+      setSstEditando(null);
+      setFlash({ type: "ok", message: `Fechas SST actualizadas para ${nombre}.` });
+      setSstRefreshKey((k) => k + 1);
+    } catch (err) {
+      setSstError(
+        err.response?.data?.message ||
+          err.response?.data?.mensaje ||
+          err.message ||
+          "No se pudieron actualizar las fechas SST."
+      );
+    } finally {
+      setSstSaving(false);
+    }
+  };
+
   return (
     <>
       <TopBar
         title="Gestión de documentos del personal"
-        subtitle={isReadOnly ? "Consulta de documentos y certificaciones del personal" : undefined}
+        subtitle={
+          isReadOnly
+            ? "Consulta de vigencias SST y soportes del personal"
+            : "Control de vigencias SST (examen de ingreso y curso de alturas) y soportes"
+        }
         right={
-          !isReadOnly ? (
+          !isReadOnly && seccion === "soportes" ? (
             <button
               type="button"
               className="inline-flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium text-white bg-[#1e2a4a] hover:opacity-95"
@@ -272,8 +346,50 @@ export default function Documentos({ readOnly = false }) {
         }
       />
       <div className="p-6 space-y-4">
-        {flash && <FlashBanner type={flash.type === "error" ? "error" : "ok"} message={flash.message} onClose={() => setFlash(null)} />}
+        <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-1">
+          <button
+            type="button"
+            onClick={() => setSeccion("vigencias_sst")}
+            className={`inline-flex items-center gap-2 px-4 py-2 text-sm font-medium border-b-2 -mb-1.5 transition-colors ${
+              seccion === "vigencias_sst"
+                ? "border-[#1e3a6e] text-[#1e3a6e]"
+                : "border-transparent text-slate-500 hover:text-slate-700"
+            }`}
+          >
+            <ShieldCheck className="w-4 h-4" />
+            Vigencias SST (Examen y Alturas)
+          </button>
+          <button
+            type="button"
+            onClick={() => setSeccion("soportes")}
+            className={`inline-flex items-center gap-2 px-4 py-2 text-sm font-medium border-b-2 -mb-1.5 transition-colors ${
+              seccion === "soportes"
+                ? "border-[#1e3a6e] text-[#1e3a6e]"
+                : "border-transparent text-slate-500 hover:text-slate-700"
+            }`}
+          >
+            <FileText className="w-4 h-4" />
+            Soportes y Archivos
+          </button>
+        </div>
 
+        {flash && (
+          <FlashBanner
+            type={flash.type === "error" ? "error" : "ok"}
+            message={flash.message}
+            onClose={() => setFlash(null)}
+          />
+        )}
+
+        {seccion === "vigencias_sst" ? (
+          <ReporteVigenciasSST
+            obras={obrasOpts}
+            rol={esInspector ? "inspector_sst" : "administrador"}
+            onEditarFechas={!isReadOnly ? abrirEditarFechasSST : null}
+            refreshKey={sstRefreshKey}
+          />
+        ) : (
+          <>
         <div className="flex gap-4 border-b border-slate-200 flex-wrap">
           {TABS.map((t) => (
             <button
@@ -394,10 +510,87 @@ export default function Documentos({ readOnly = false }) {
         )}
 
         {sorted.length > 0 && <PaginationBar page={safePage} totalPages={totalPages} onChange={setPage} />}
+          </>
+        )}
       </div>
 
       {!isReadOnly && (
         <>
+          <Modal
+            open={Boolean(sstEditando)}
+            onClose={cerrarEditarFechasSST}
+            title="Actualizar fechas SST"
+            size="md"
+            footer={(
+              <>
+                <button
+                  type="button"
+                  className="btn btn-outline"
+                  disabled={sstSaving}
+                  onClick={cerrarEditarFechasSST}
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  className="btn text-white inline-flex items-center gap-2"
+                  style={{ background: "#1e3a6e" }}
+                  disabled={sstSaving}
+                  onClick={guardarFechasSST}
+                >
+                  {sstSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
+                  {sstSaving ? "Guardando..." : "Guardar fechas"}
+                </button>
+              </>
+            )}
+          >
+            <form className="space-y-4" onSubmit={guardarFechasSST}>
+              {sstEditando && (
+                <div className="rounded-lg bg-slate-50 border border-slate-200 px-3.5 py-2.5 text-sm">
+                  <p className="font-semibold text-slate-900">{sstEditando.nombre_completo || "—"}</p>
+                  <p className="text-xs text-slate-500 font-mono">
+                    CC {sstEditando.cedula || "—"}
+                    {sstEditando.obra_nombre ? ` · ${sstEditando.obra_nombre}` : ""}
+                  </p>
+                </div>
+              )}
+
+              {sstError && (
+                <div className="rounded-lg bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-700">
+                  {sstError}
+                </div>
+              )}
+
+              <div>
+                <label className="label">Fecha examen de ingreso (opcional)</label>
+                <input
+                  type="date"
+                  className="input w-full"
+                  value={sstForm.fecha_examen_ingreso}
+                  onChange={(e) =>
+                    setSstForm((f) => ({ ...f, fecha_examen_ingreso: e.target.value }))
+                  }
+                />
+              </div>
+
+              <div>
+                <label className="label">Fecha curso de alturas (opcional)</label>
+                <input
+                  type="date"
+                  className="input w-full"
+                  value={sstForm.fecha_curso_alturas}
+                  onChange={(e) =>
+                    setSstForm((f) => ({ ...f, fecha_curso_alturas: e.target.value }))
+                  }
+                />
+              </div>
+
+              <p className="text-xs text-slate-500">
+                Puedes dejar cualquiera de las dos fechas vacía si aún no se ha realizado. El vencimiento se recalcula automáticamente con la vigencia configurada.
+              </p>
+            </form>
+          </Modal>
+
           <Modal
             open={modalOpen}
             onClose={() => {
