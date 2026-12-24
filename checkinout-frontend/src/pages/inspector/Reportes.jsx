@@ -58,7 +58,7 @@ export default function Reportes() {
         const list = normalizarListaObras(body);
         const obraAsignada = obtenerObraAsignada(list, usuario);
         if (alive) {
-          setObras(obraAsignada ? [obraAsignada] : list);
+          setObras(list);
           if (obraAsignada?.id) setObraId(String(obraAsignada.id));
         }
       } catch {
@@ -124,7 +124,7 @@ export default function Reportes() {
           <div>
             <label className="label">Obra</label>
             <select className="select" value={obraId} onChange={(e) => setObraId(e.target.value)}>
-              <option value="">Todas</option>
+              {obras.length !== 1 && <option value="">Todas</option>}
               {obras.map((o) => (
                 <option key={o.id} value={o.id}>
                   {o.nombre || o.codigo || `Obra #${o.id}`}

@@ -13,6 +13,11 @@ const {
 } = require('../utils/trabajadoresExcel');
 const { verificarVencimientosSST } = require('../services/vencimientosSst.service');
 const { normalizarTitleCase, normalizarEmail } = require('../utils/texto');
+const {
+  ROLES_CON_OBRA,
+  usuarioTieneAccesoAObra,
+  sincronizarResponsableEnObraSiVacio
+} = require('../utils/obrasUsuario');
 
 const sanitizeOptional = (value) => (value ? value : null);
 const cedulaRegex = /^\d{5,15}$/;
@@ -296,6 +301,17 @@ const listar = async (req, res) => {
     }
 
     if (obra_id) {
+      if (ROLES_CON_OBRA.has(req.usuario?.rol)) {
+        const tieneAcceso = await usuarioTieneAccesoAObra(db, {
+          usuarioId: req.usuario.id,
+          empresaId,
+          rol: req.usuario.rol,
+          obraId: obra_id
+        });
+        if (!tieneAcceso) {
+          return error(res, 'No tienes acceso a esta obra', 403);
+        }
+      }
       whereClause += ` AND ob.id = ?`;
       paramsBase.push(String(obra_id).trim());
     }
@@ -500,6 +516,14 @@ const crear = async (req, res) => {
         ]
       );
       usuarioId = userRes.insertId;
+      if (!retirado && obraIdSanitized && ROLES_CON_OBRA.has(rolFinal)) {
+        await sincronizarResponsableEnObraSiVacio(conn, {
+          obraId: obraIdSanitized,
+          empresaId: req.usuario.empresa_id,
+          usuarioId,
+          rol: rolFinal
+        });
+      }
     }
 
     const [result] = await conn.query(
@@ -782,6 +806,14 @@ const actualizar = async (req, res) => {
           ]
         );
         usuarioId = userRes.insertId;
+      }
+      if (!retirado && obraUsuarioFinal && usuarioId && ROLES_CON_OBRA.has(rolFinal)) {
+        await sincronizarResponsableEnObraSiVacio(conn, {
+          obraId: obraUsuarioFinal,
+          empresaId: req.usuario.empresa_id,
+          usuarioId,
+          rol: rolFinal
+        });
       }
     } else if (usuarioId) {
       // Si pasa a 'trabajador' sin acceso al sistema, desvincular y remover/desactivar usuario
@@ -1305,6 +1337,14 @@ const importarExcel = async (req, res) => {
             ]
           );
           usuarioId = userRes.insertId;
+          if (!retirado && obraId && ROLES_CON_OBRA.has(rolFinal)) {
+            await sincronizarResponsableEnObraSiVacio(conn, {
+              obraId,
+              empresaId,
+              usuarioId,
+              rol: rolFinal
+            });
+          }
         }
 
         const [trabRes] = await conn.query(

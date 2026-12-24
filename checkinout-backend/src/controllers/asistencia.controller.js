@@ -3,11 +3,26 @@ const { success, error } = require('../utils/response');
 const { crearNotificacion } = require('../utils/notificaciones');
 const { enviarCorreoJornada } = require('../utils/emails');
 const { obtenerNombreCompleto } = require('../utils/usuario');
+const {
+  ROLES_CON_OBRA,
+  obtenerObrasAsignadasUsuario,
+  usuarioTieneAccesoAObra
+} = require('../utils/obrasUsuario');
 
 const abrirJornada = async (req, res) => {
   const { obra_id } = req.body;
   if (!obra_id) return error(res, 'obra_id es requerido');
   try {
+    const tieneAcceso = await usuarioTieneAccesoAObra(db, {
+      usuarioId: req.usuario.id,
+      empresaId: req.usuario.empresa_id,
+      rol: req.usuario.rol,
+      obraId: obra_id
+    });
+    if (!tieneAcceso) {
+      return error(res, 'No tienes acceso a esta obra', 403);
+    }
+
     const [abierta] = await db.query(
       `SELECT id FROM jornadas_asistencia WHERE obra_id=? AND estado='abierta'`,
       [obra_id]
@@ -76,6 +91,26 @@ const abrirJornada = async (req, res) => {
 
 const cerrarJornada = async (req, res) => {
   try {
+    const [jornadaPre] = await db.query(
+      `SELECT j.id, j.obra_id, o.empresa_id
+       FROM jornadas_asistencia j
+       JOIN obras o ON o.id = j.obra_id
+       WHERE j.id = ? AND j.estado = 'abierta' AND o.empresa_id = ?
+       LIMIT 1`,
+      [req.params.id, req.usuario.empresa_id]
+    );
+    if (!jornadaPre.length) return error(res, 'Jornada no encontrada o ya cerrada', 404);
+
+    const tieneAcceso = await usuarioTieneAccesoAObra(db, {
+      usuarioId: req.usuario.id,
+      empresaId: req.usuario.empresa_id,
+      rol: req.usuario.rol,
+      obraId: jornadaPre[0].obra_id
+    });
+    if (!tieneAcceso) {
+      return error(res, 'No tienes acceso a esta obra', 403);
+    }
+
     const [result] = await db.query(
       `UPDATE jornadas_asistencia SET estado='cerrada', hora_cierre=?
        WHERE id=? AND estado='abierta'`,
@@ -173,6 +208,18 @@ const registrarAsistencia = async (req, res) => {
 
   try {
     const empresaId = req.usuario?.empresa_id;
+    if (ROLES_CON_OBRA.has(req.usuario?.rol)) {
+      const tieneAcceso = await usuarioTieneAccesoAObra(db, {
+        usuarioId: req.usuario.id,
+        empresaId,
+        rol: req.usuario.rol,
+        obraId: obra_id
+      });
+      if (!tieneAcceso) {
+        return error(res, 'No tienes acceso a esta obra', 403);
+      }
+    }
+
     const [trabajador] = await db.query(
       empresaId
         ? `SELECT id, estado, fecha_retiro FROM trabajadores WHERE cedula = ? AND empresa_id = ? LIMIT 1`
@@ -222,6 +269,27 @@ const registrarAsistencia = async (req, res) => {
 const listarJornadas = async (req, res) => {
   const { obra_id } = req.query;
   try {
+    let obrasPermitidasIds = null;
+    if (ROLES_CON_OBRA.has(req.usuario?.rol)) {
+      if (obra_id) {
+        const tieneAcceso = await usuarioTieneAccesoAObra(db, {
+          usuarioId: req.usuario.id,
+          empresaId: req.usuario.empresa_id,
+          rol: req.usuario.rol,
+          obraId: obra_id
+        });
+        if (!tieneAcceso) return error(res, 'No tienes acceso a esta obra', 403);
+      } else {
+        const obras = await obtenerObrasAsignadasUsuario(db, {
+          usuarioId: req.usuario.id,
+          empresaId: req.usuario.empresa_id,
+          rol: req.usuario.rol
+        });
+        obrasPermitidasIds = obras.map((o) => Number(o.id)).filter(Boolean);
+        if (!obrasPermitidasIds.length) return success(res, []);
+      }
+    }
+
     let query = `
       SELECT j.*, o.nombre AS obra, u.nombre AS inspector_nombre, u.apellido AS inspector_apellido
       FROM jornadas_asistencia j
@@ -230,7 +298,13 @@ const listarJornadas = async (req, res) => {
       WHERE o.empresa_id = ?
     `;
     const params = [req.usuario.empresa_id];
-    if (obra_id) { query += ` AND j.obra_id = ?`; params.push(obra_id); }
+    if (obra_id) {
+      query += ` AND j.obra_id = ?`;
+      params.push(obra_id);
+    } else if (obrasPermitidasIds) {
+      query += ` AND j.obra_id IN (${obrasPermitidasIds.map(() => '?').join(',')})`;
+      params.push(...obrasPermitidasIds);
+    }
     query += ` ORDER BY j.hora_apertura DESC`;
     const [rows] = await db.query(query, params);
     return success(res, rows);
@@ -242,6 +316,27 @@ const listarJornadas = async (req, res) => {
 const listarRegistros = async (req, res) => {
   const { obra_id, fecha, trabajador_id, tipo, registro_estado } = req.query;
   try {
+    let obrasPermitidasIds = null;
+    if (ROLES_CON_OBRA.has(req.usuario?.rol)) {
+      if (obra_id) {
+        const tieneAcceso = await usuarioTieneAccesoAObra(db, {
+          usuarioId: req.usuario.id,
+          empresaId: req.usuario.empresa_id,
+          rol: req.usuario.rol,
+          obraId: obra_id
+        });
+        if (!tieneAcceso) return error(res, 'No tienes acceso a esta obra', 403);
+      } else {
+        const obras = await obtenerObrasAsignadasUsuario(db, {
+          usuarioId: req.usuario.id,
+          empresaId: req.usuario.empresa_id,
+          rol: req.usuario.rol
+        });
+        obrasPermitidasIds = obras.map((o) => Number(o.id)).filter(Boolean);
+        if (!obrasPermitidasIds.length) return success(res, []);
+      }
+    }
+
     let query = `
       SELECT r.*,
              CONCAT(t.nombre,' ',t.apellido) AS trabajador,
@@ -256,6 +351,9 @@ const listarRegistros = async (req, res) => {
     if (obra_id) {
       query += ` AND r.obra_id = ?`;
       params.push(obra_id);
+    } else if (obrasPermitidasIds) {
+      query += ` AND r.obra_id IN (${obrasPermitidasIds.map(() => '?').join(',')})`;
+      params.push(...obrasPermitidasIds);
     }
     if (fecha) {
       query += ` AND DATE(r.timestamp) = ?`;
@@ -293,6 +391,36 @@ const resumenAsistencia = async (req, res) => {
   try {
     const empresaId = req.usuario.empresa_id;
     const obraParam = obra_id ? String(obra_id).trim() : '';
+    let obrasPermitidasIds = null;
+
+    if (ROLES_CON_OBRA.has(req.usuario?.rol)) {
+      if (obraParam) {
+        const tieneAcceso = await usuarioTieneAccesoAObra(db, {
+          usuarioId: req.usuario.id,
+          empresaId,
+          rol: req.usuario.rol,
+          obraId: obraParam
+        });
+        if (!tieneAcceso) return error(res, 'No tienes acceso a esta obra', 403);
+      } else {
+        const obras = await obtenerObrasAsignadasUsuario(db, {
+          usuarioId: req.usuario.id,
+          empresaId,
+          rol: req.usuario.rol
+        });
+        obrasPermitidasIds = obras.map((o) => Number(o.id)).filter(Boolean);
+        if (!obrasPermitidasIds.length) {
+          return success(res, {
+            fecha,
+            obra_id: null,
+            esperados: 0,
+            asistentes: 0,
+            porcentaje_asistencia: 0,
+            trabajadores_activos: 0,
+          });
+        }
+      }
+    }
 
     let sqlEsperados = `
       SELECT COUNT(DISTINCT t.id) AS n
@@ -307,6 +435,9 @@ const resumenAsistencia = async (req, res) => {
     if (obraParam) {
       sqlEsperados += ` AND ob.id = ?`;
       paramsEsp.push(obraParam);
+    } else if (obrasPermitidasIds) {
+      sqlEsperados += ` AND ob.id IN (${obrasPermitidasIds.map(() => '?').join(',')})`;
+      paramsEsp.push(...obrasPermitidasIds);
     }
 
     const [[{ n: esperados }]] = await db.query(sqlEsperados, paramsEsp);
@@ -324,6 +455,9 @@ const resumenAsistencia = async (req, res) => {
     if (obraParam) {
       sqlAsistentes += ` AND r.obra_id = ?`;
       paramsAsis.push(obraParam);
+    } else if (obrasPermitidasIds) {
+      sqlAsistentes += ` AND r.obra_id IN (${obrasPermitidasIds.map(() => '?').join(',')})`;
+      paramsAsis.push(...obrasPermitidasIds);
     }
 
     const [[{ n: asistentes }]] = await db.query(sqlAsistentes, paramsAsis);
@@ -348,6 +482,27 @@ const resumenAsistencia = async (req, res) => {
 const listarResumenPorTrabajador = async (req, res) => {
   const { fecha, obra_id, search } = req.query;
   try {
+    let obrasPermitidasIds = null;
+    if (ROLES_CON_OBRA.has(req.usuario?.rol)) {
+      if (obra_id) {
+        const tieneAcceso = await usuarioTieneAccesoAObra(db, {
+          usuarioId: req.usuario.id,
+          empresaId: req.usuario.empresa_id,
+          rol: req.usuario.rol,
+          obraId: obra_id
+        });
+        if (!tieneAcceso) return error(res, 'No tienes acceso a esta obra', 403);
+      } else {
+        const obras = await obtenerObrasAsignadasUsuario(db, {
+          usuarioId: req.usuario.id,
+          empresaId: req.usuario.empresa_id,
+          rol: req.usuario.rol
+        });
+        obrasPermitidasIds = obras.map((o) => Number(o.id)).filter(Boolean);
+        if (!obrasPermitidasIds.length) return success(res, []);
+      }
+    }
+
     let query = `
       SELECT t.id AS trabajador_id,
              CONCAT(t.nombre,' ',t.apellido) AS nombre,
@@ -370,6 +525,9 @@ const listarResumenPorTrabajador = async (req, res) => {
     if (obra_id) {
       query += ` AND r.obra_id=?`;
       params.push(obra_id);
+    } else if (obrasPermitidasIds) {
+      query += ` AND r.obra_id IN (${obrasPermitidasIds.map(() => '?').join(',')})`;
+      params.push(...obrasPermitidasIds);
     }
     if (search) {
       const like = `%${search}%`;

@@ -2,6 +2,35 @@ const db = require('../config/db');
 const { success, error } = require('../utils/response');
 const { crearNotificacion } = require('../utils/notificaciones');
 const { obtenerNombreCompleto } = require('../utils/usuario');
+const {
+  ROLES_CON_OBRA,
+  obtenerObrasAsignadasUsuario,
+  usuarioTieneAccesoAObra
+} = require('../utils/obrasUsuario');
+
+const resolverObraReporte = async (req, obraIdRaw) => {
+  const obraStr = obraIdRaw != null && String(obraIdRaw).trim() !== '' ? String(obraIdRaw).trim() : null;
+  if (!ROLES_CON_OBRA.has(req.usuario?.rol)) {
+    return { autorizado: true, obraId: obraStr };
+  }
+  if (obraStr) {
+    const tieneAcceso = await usuarioTieneAccesoAObra(db, {
+      usuarioId: req.usuario.id,
+      empresaId: req.usuario.empresa_id,
+      rol: req.usuario.rol,
+      obraId: obraStr
+    });
+    if (!tieneAcceso) return { autorizado: false, obraId: null };
+    return { autorizado: true, obraId: obraStr };
+  }
+  const obras = await obtenerObrasAsignadasUsuario(db, {
+    usuarioId: req.usuario.id,
+    empresaId: req.usuario.empresa_id,
+    rol: req.usuario.rol
+  });
+  if (!obras.length) return { autorizado: true, obraId: null, sinObras: true };
+  return { autorizado: true, obraId: String(obras[0].id) };
+};
 
 const obtenerRowsAsistenciaDiaria = async ({ fecha_inicio, fecha_fin, obra_id, empresa_id }) => {
   let query = `
@@ -128,8 +157,11 @@ const asistenciaDiaria = async (req, res) => {
   const { fecha_inicio, fecha_fin, obra_id } = req.query;
   if (!fecha_inicio || !fecha_fin) return error(res, 'fecha_inicio y fecha_fin son requeridos');
   try {
+    const scope = await resolverObraReporte(req, obra_id);
+    if (!scope.autorizado) return error(res, 'No tienes acceso a esta obra', 403);
+    if (scope.sinObras) return success(res, []);
     const rows = await obtenerRowsAsistenciaDiaria({
-      fecha_inicio, fecha_fin, obra_id,
+      fecha_inicio, fecha_fin, obra_id: scope.obraId,
       empresa_id: req.usuario.empresa_id
     });
     return success(res, rows);
@@ -141,11 +173,14 @@ const asistenciaDiaria = async (req, res) => {
 const ausencias = async (req, res) => {
   const { fecha, fecha_inicio, fecha_fin, obra_id } = req.query;
   try {
+    const scope = await resolverObraReporte(req, obra_id);
+    if (!scope.autorizado) return error(res, 'No tienes acceso a esta obra', 403);
+    if (scope.sinObras) return success(res, []);
     if (fecha_inicio || fecha_fin) {
       const rows = await obtenerRowsAusenciasRango({
         fecha_inicio,
         fecha_fin,
-        obra_id,
+        obra_id: scope.obraId,
         empresa_id: req.usuario.empresa_id,
       });
       return success(res, rows);
@@ -153,7 +188,7 @@ const ausencias = async (req, res) => {
     const fechaUsada = fecha || new Date().toISOString().split('T')[0];
     const rows = await obtenerRowsAusencias({
       fecha: fechaUsada,
-      obra_id,
+      obra_id: scope.obraId,
       empresa_id: req.usuario.empresa_id,
     });
     return success(res, rows);
@@ -166,10 +201,13 @@ const horasTrabajadas = async (req, res) => {
   const { fecha_inicio, fecha_fin, obra_id } = req.query;
   if (!fecha_inicio || !fecha_fin) return error(res, 'fecha_inicio y fecha_fin son requeridos');
   try {
+    const scope = await resolverObraReporte(req, obra_id);
+    if (!scope.autorizado) return error(res, 'No tienes acceso a esta obra', 403);
+    if (scope.sinObras) return success(res, []);
     const rows = await obtenerRowsHorasTrabajadas({
       fecha_inicio,
       fecha_fin,
-      obra_id,
+      obra_id: scope.obraId,
       empresa_id: req.usuario.empresa_id,
     });
     return success(res, rows);
@@ -215,12 +253,26 @@ const generarResumen = async (req, res) => {
   }
 
   const empresa_id = req.usuario.empresa_id;
-  const obraParam =
-    obra_id != null && obra_id !== '' && Number.isFinite(Number(obra_id))
-      ? Number(obra_id)
-      : null;
 
   try {
+    const scope = await resolverObraReporte(req, obra_id);
+    if (!scope.autorizado) return error(res, 'No tienes acceso a esta obra', 403);
+    if (scope.sinObras) {
+      return success(res, {
+        resumen: {
+          totalRegistros: 0,
+          diasConAsistencia: 0,
+          ausenciasTotales: 0,
+          promedioDiario: 0,
+        },
+        trabajadores: [],
+        vacio: true,
+      });
+    }
+    const obraParam =
+      scope.obraId != null && scope.obraId !== '' && Number.isFinite(Number(scope.obraId))
+        ? Number(scope.obraId)
+        : null;
     const hoy = new Date().toISOString().split('T')[0];
     const fechasRango = enumerarFechas(fecha_inicio, fecha_fin);
 
@@ -422,13 +474,18 @@ const exportarReporte = async (req, res) => {
   }
 
   try {
+    const scope = await resolverObraReporte(req, obra_id);
+    if (!scope.autorizado) return error(res, 'No tienes acceso a esta obra', 403);
+    const obraIdEfectiva = scope.obraId;
     let rows = [];
 
-    if (tipo === 'asistencia_diaria' || tipo === 'asistencia') {
+    if (scope.sinObras) {
+      rows = [];
+    } else if (tipo === 'asistencia_diaria' || tipo === 'asistencia') {
       rows = await obtenerRowsAsistenciaDiaria({
         fecha_inicio,
         fecha_fin,
-        obra_id,
+        obra_id: obraIdEfectiva,
         empresa_id: req.usuario.empresa_id,
       });
     } else if (tipo === 'ausencias') {
@@ -436,7 +493,7 @@ const exportarReporte = async (req, res) => {
       for (const fecha of fechas) {
         const diaRows = await obtenerRowsAusencias({
           fecha,
-          obra_id,
+          obra_id: obraIdEfectiva,
           empresa_id: req.usuario.empresa_id,
         });
         for (const r of diaRows) {
@@ -447,7 +504,7 @@ const exportarReporte = async (req, res) => {
       rows = await obtenerRowsHorasTrabajadas({
         fecha_inicio,
         fecha_fin,
-        obra_id,
+        obra_id: obraIdEfectiva,
         empresa_id: req.usuario.empresa_id,
       });
     } else {

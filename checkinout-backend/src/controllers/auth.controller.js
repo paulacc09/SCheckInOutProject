@@ -8,6 +8,7 @@ const { sendMail } = require('../utils/mailer');
 const { crearNotificacion } = require('../utils/notificaciones');
 const { enviarCorreoCambioContrasena } = require('../utils/emails');
 const { normalizarTitleCase, normalizarEmail } = require('../utils/texto');
+const { obtenerObraPrincipalUsuario } = require('../utils/obrasUsuario');
 
 const login = async (req, res) => {
   const { email, password } = req.body;
@@ -72,6 +73,12 @@ const login = async (req, res) => {
       ip: req.ip
     });
 
+    const obraPrincipal = await obtenerObraPrincipalUsuario(pool, {
+      usuarioId: usuario.id,
+      empresaId: usuario.empresa_id,
+      rol: usuario.rol
+    }).catch(() => null);
+
     return success(res, {
       token,
       usuario: {
@@ -81,7 +88,9 @@ const login = async (req, res) => {
         email: usuario.email,
         rol: usuario.rol,
         empresa_id: usuario.empresa_id,
-        empresa_nombre: usuario.empresa_nombre
+        empresa_nombre: usuario.empresa_nombre,
+        obra_id: obraPrincipal ? obraPrincipal.id : (usuario.obra_id ?? null),
+        obra_nombre: obraPrincipal ? obraPrincipal.nombre : null
       }
     });
 
@@ -127,12 +136,22 @@ const registro = async (req, res) => {
 const perfil = async (req, res) => {
   try {
     const [rows] = await pool.execute(
-      `SELECT id, nombre, apellido, email, rol, telefono, empresa_id, ultimo_acceso 
+      `SELECT id, nombre, apellido, email, rol, telefono, empresa_id, obra_id, ultimo_acceso 
        FROM usuarios WHERE id = ?`,
       [req.usuario.id]
     );
     if (rows.length === 0) return error(res, 'Usuario no encontrado', 404);
-    return success(res, rows[0]);
+    const u = rows[0];
+    const obraPrincipal = await obtenerObraPrincipalUsuario(pool, {
+      usuarioId: u.id,
+      empresaId: u.empresa_id,
+      rol: u.rol
+    }).catch(() => null);
+    return success(res, {
+      ...u,
+      obra_id: obraPrincipal ? obraPrincipal.id : (u.obra_id ?? null),
+      obra_nombre: obraPrincipal ? obraPrincipal.nombre : null
+    });
   } catch (err) {
     return error(res, 'Error interno del servidor', 500);
   }
@@ -178,6 +197,12 @@ const googleCallback = async (req, res) => {
       { expiresIn: process.env.JWT_EXPIRES_IN }
     );
 
+    const obraPrincipal = await obtenerObraPrincipalUsuario(pool, {
+      usuarioId: usuario.id,
+      empresaId: usuario.empresa_id,
+      rol: usuario.rol
+    }).catch(() => null);
+
     return success(res, {
       token,
       usuario: {
@@ -187,7 +212,9 @@ const googleCallback = async (req, res) => {
         email: usuario.email,
         rol: usuario.rol,
         empresa_id: usuario.empresa_id,
-        empresa_nombre: usuario.empresa_nombre
+        empresa_nombre: usuario.empresa_nombre,
+        obra_id: obraPrincipal ? obraPrincipal.id : (usuario.obra_id ?? null),
+        obra_nombre: obraPrincipal ? obraPrincipal.nombre : null
       }
     });
   } catch (err) {

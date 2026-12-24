@@ -2046,4 +2046,194 @@ describe('SCheckInOut Backend Smoke Tests', () => {
     assert.equal(resHtml.error.includes(secretToken), false);
     assert.equal(resHtml.error.includes(webhookUrl), false);
   });
+
+  test('Obras asignadas unificadas (usuarios.obra_id OR responsable_sst_id/encargado_id): inspector_sst y encargado acceden a obras y asistencia, y sin obra devuelve vacío', async () => {
+    const db = require('../src/config/db');
+    const origQuery = db.query.bind(db);
+
+    const sstToken = jwt.sign(
+      { id: 15, rol: 'inspector_sst', empresa_id: 1, email: 'mega@valto.com' },
+      process.env.JWT_SECRET,
+      { expiresIn: '1h' }
+    );
+    const encToken = jwt.sign(
+      { id: 25, rol: 'encargado', empresa_id: 1, email: 'enc@valto.com' },
+      process.env.JWT_SECRET,
+      { expiresIn: '1h' }
+    );
+    const sinObraToken = jwt.sign(
+      { id: 35, rol: 'inspector_sst', empresa_id: 1, email: 'sinobra@valto.com' },
+      process.env.JWT_SECRET,
+      { expiresIn: '1h' }
+    );
+
+    const queriesEjecutadas = [];
+    db.query = async (sql, params = []) => {
+      const s = String(sql).replace(/\s+/g, ' ').trim();
+      queriesEjecutadas.push({ sql: s, params });
+
+      // Query principal unificada de obtenerObrasAsignadasUsuario
+      if (s.includes('LEFT JOIN usuarios u_self') && s.includes('o.id = u_self.obra_id')) {
+        const uid = Number(params[0]);
+        if (uid === 15) {
+          // Inspector SST asignado vía usuarios.obra_id = 10 aunque responsable_sst_id apunte a otro inspector (99)
+          return [[{
+            id: 10,
+            empresa_id: 1,
+            codigo: 'OBRA-010',
+            nombre: 'Valto Ibague',
+            estado: 'activa',
+            responsable_sst_id: 99,
+            encargado_id: null,
+            personal: 12
+          }]];
+        }
+        if (uid === 25) {
+          // Encargado asignado vía usuarios.obra_id = 20 con obras.encargado_id = NULL
+          return [[{
+            id: 20,
+            empresa_id: 1,
+            codigo: 'OBRA-020',
+            nombre: 'Torre Norte',
+            estado: 'activa',
+            responsable_sst_id: null,
+            encargado_id: null,
+            personal: 8
+          }]];
+        }
+        // Usuario 35 sin obra en fuentes directas
+        return [[]];
+      }
+
+      // Query de respaldo en asignaciones
+      if (s.includes('FROM asignaciones a_u') && s.includes('t_u.usuario_id = ?')) {
+        return [[]];
+      }
+
+      // GET /api/obras/:id
+      if (s.includes('FROM obras o') && s.includes('WHERE o.id = ? AND o.empresa_id = ?')) {
+        const oid = Number(params[0]);
+        if (oid === 10) return [[{ id: 10, nombre: 'Valto Ibague', responsable_sst_id: 99 }]];
+        if (oid === 20) return [[{ id: 20, nombre: 'Torre Norte', encargado_id: null }]];
+        return [[]];
+      }
+
+      // Jornadas asistencia
+      if (s.includes('SELECT id FROM jornadas_asistencia WHERE obra_id=?')) return [[]];
+      if (s.includes('INSERT INTO jornadas_asistencia')) return [{ insertId: 77 }];
+      if (s.includes('SELECT nombre, empresa_id FROM obras WHERE id = ?')) return [[]];
+      if (s.includes('FROM jornadas_asistencia j')) {
+        return [[{ id: 77, obra_id: Number(params[1] || 10), estado: 'abierta', obra: 'Valto Ibague' }]];
+      }
+
+      return [[]];
+    };
+
+    try {
+      // 1. Inspector SST con usuarios.obra_id = 10 y responsable_sst_id = 99 (otro inspector)
+      const sstObrasRes = await fetch(`${baseUrl}/api/obras`, {
+        headers: { Authorization: `Bearer ${sstToken}` }
+      });
+      assert.equal(sstObrasRes.status, 200);
+      const sstObrasBody = await sstObrasRes.json();
+      assert.equal(sstObrasBody.ok, true);
+      assert.equal(sstObrasBody.data.length, 1);
+      assert.equal(sstObrasBody.data[0].id, 10);
+      assert.equal(sstObrasBody.data[0].nombre, 'Valto Ibague');
+      assert.ok(
+        queriesEjecutadas.some(
+          (q) => q.sql.includes('o.id = u_self.obra_id OR o.responsable_sst_id = ?')
+        )
+      );
+
+      const sstMiObraRes = await fetch(`${baseUrl}/api/obras/mi-obra`, {
+        headers: { Authorization: `Bearer ${sstToken}` }
+      });
+      assert.equal(sstMiObraRes.status, 200);
+      const sstMiObraBody = await sstMiObraRes.json();
+      assert.equal(sstMiObraBody.data.obra.id, 10);
+      assert.equal(sstMiObraBody.data.obras.length, 1);
+
+      const sstGetObraRes = await fetch(`${baseUrl}/api/obras/10`, {
+        headers: { Authorization: `Bearer ${sstToken}` }
+      });
+      assert.equal(sstGetObraRes.status, 200);
+
+      const sstJornRes = await fetch(`${baseUrl}/api/asistencia/jornadas?obra_id=10`, {
+        headers: { Authorization: `Bearer ${sstToken}` }
+      });
+      assert.equal(sstJornRes.status, 200);
+
+      const sstAbrirRes = await fetch(`${baseUrl}/api/asistencia/jornada/abrir`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sstToken}` },
+        body: JSON.stringify({ obra_id: 10 })
+      });
+      assert.equal(sstAbrirRes.status, 201);
+
+      const sstAjenaRes = await fetch(`${baseUrl}/api/asistencia/jornadas?obra_id=999`, {
+        headers: { Authorization: `Bearer ${sstToken}` }
+      });
+      assert.equal(sstAjenaRes.status, 403);
+
+      // 2. Encargado con usuarios.obra_id = 20 y obras.encargado_id = NULL
+      const encObrasRes = await fetch(`${baseUrl}/api/obras`, {
+        headers: { Authorization: `Bearer ${encToken}` }
+      });
+      assert.equal(encObrasRes.status, 200);
+      const encObrasBody = await encObrasRes.json();
+      assert.equal(encObrasBody.ok, true);
+      assert.equal(encObrasBody.data.length, 1);
+      assert.equal(encObrasBody.data[0].id, 20);
+      assert.ok(
+        queriesEjecutadas.some(
+          (q) => q.sql.includes('o.id = u_self.obra_id OR o.encargado_id = ?')
+        )
+      );
+
+      const encJornRes = await fetch(`${baseUrl}/api/asistencia/jornadas?obra_id=20`, {
+        headers: { Authorization: `Bearer ${encToken}` }
+      });
+      assert.equal(encJornRes.status, 200);
+
+      const encGetObraRes = await fetch(`${baseUrl}/api/obras/20`, {
+        headers: { Authorization: `Bearer ${encToken}` }
+      });
+      assert.equal(encGetObraRes.status, 200);
+
+      // 3. Usuario sin obra en ninguna fuente recibe lista vacía limpiamente y 403 en obra ajena
+      const sinObrasRes = await fetch(`${baseUrl}/api/obras`, {
+        headers: { Authorization: `Bearer ${sinObraToken}` }
+      });
+      assert.equal(sinObrasRes.status, 200);
+      const sinObrasBody = await sinObrasRes.json();
+      assert.equal(sinObrasBody.ok, true);
+      assert.deepEqual(sinObrasBody.data, []);
+      assert.ok(queriesEjecutadas.some((q) => q.sql.includes('FROM asignaciones a_u')));
+
+      const sinMiObraRes = await fetch(`${baseUrl}/api/obras/mi-obra`, {
+        headers: { Authorization: `Bearer ${sinObraToken}` }
+      });
+      assert.equal(sinMiObraRes.status, 200);
+      const sinMiObraBody = await sinMiObraRes.json();
+      assert.equal(sinMiObraBody.data.obra, null);
+      assert.deepEqual(sinMiObraBody.data.obras, []);
+
+      const sinJornRes = await fetch(`${baseUrl}/api/asistencia/jornadas`, {
+        headers: { Authorization: `Bearer ${sinObraToken}` }
+      });
+      assert.equal(sinJornRes.status, 200);
+      const sinJornBody = await sinJornRes.json();
+      assert.deepEqual(sinJornBody.data, []);
+
+      const sinAbrirRes = await fetch(`${baseUrl}/api/asistencia/jornada/abrir`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sinObraToken}` },
+        body: JSON.stringify({ obra_id: 10 })
+      });
+      assert.equal(sinAbrirRes.status, 403);
+    } finally {
+      db.query = origQuery;
+    }
+  });
 });

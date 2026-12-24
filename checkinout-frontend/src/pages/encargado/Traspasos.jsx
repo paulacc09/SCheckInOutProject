@@ -4,6 +4,8 @@ import api from "../../api/axios";
 import TopBar from "../../components/TopBar";
 import Modal from "../../components/Modal";
 import EmptyState from "../../components/EmptyState";
+import { useAuth } from "../../context/AuthContext";
+import { normalizarListaObras, obtenerObraAsignada } from "../../utils/obraAsignada";
 import { normalizarOracion } from "../../utils/texto";
 
 const formatearFecha = (f) => {
@@ -33,6 +35,7 @@ const etiquetaEstado = (e) => {
 };
 
 export default function Traspasos() {
+  const { usuario } = useAuth();
   const [traspasos, setTraspasos] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -40,6 +43,7 @@ export default function Traspasos() {
   const [saving, setSaving] = useState(false);
   const [trabajadores, setTrabajadores] = useState([]);
   const [obras, setObras] = useState([]);
+  const [miObraId, setMiObraId] = useState("");
   const [form, setForm] = useState({
     trabajador_id: "",
     obra_origen_id: "",
@@ -61,7 +65,7 @@ export default function Traspasos() {
   const abrirModal = () => {
     setForm({
       trabajador_id: "",
-      obra_origen_id: "",
+      obra_origen_id: miObraId || "",
       obra_destino_id: "",
       motivo: "",
       fecha_traspaso: new Date().toISOString().slice(0, 10),
@@ -111,10 +115,11 @@ export default function Traspasos() {
       setLoading(true);
       setError("");
       try {
-        const [trResult, tbResult, obResult] = await Promise.allSettled([
+        const [trResult, tbResult, obResult, misObrasResult] = await Promise.allSettled([
           api.get("/traspasos"),
-          api.get("/trabajadores"),
+          api.get("/trabajadores", { params: { limit: 500 } }),
           api.get("/obras", { params: { todas: "1" } }),
+          api.get("/obras"),
         ]);
 
         if (!alive) return;
@@ -130,7 +135,7 @@ export default function Traspasos() {
 
         if (tbResult.status === "fulfilled") {
           const res = tbResult.value?.data;
-          const tb = res?.trabajadores ?? res?.data ?? res ?? [];
+          const tb = res?.data?.trabajadores ?? res?.trabajadores ?? res?.data ?? res ?? [];
           setTrabajadores(Array.isArray(tb) ? tb : []);
         } else {
           console.warn("No se pudieron cargar trabajadores:", tbResult.reason);
@@ -144,6 +149,12 @@ export default function Traspasos() {
         } else {
           console.warn("No se pudieron cargar obras:", obResult.reason);
           setObras([]);
+        }
+
+        if (misObrasResult.status === "fulfilled") {
+          const misList = normalizarListaObras(misObrasResult.value?.data);
+          const principal = obtenerObraAsignada(misList, usuario);
+          setMiObraId(principal?.id ? String(principal.id) : "");
         }
 
         // Si fallaron las 3 llamadas críticas, reportar error global
@@ -169,7 +180,7 @@ export default function Traspasos() {
     return () => {
       alive = false;
     };
-  }, []);
+  }, [usuario]);
 
   return (
     <>

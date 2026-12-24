@@ -8,15 +8,56 @@ export function AuthProvider({ children }) {
   const [token, setToken] = useState(null);
   const [loading, setLoading] = useState(true);
 
-  // Hidrata desde localStorage
+  // Hidrata desde localStorage y refresca datos vigentes (incluyendo obra_id/obra_nombre) desde /perfil
   useEffect(() => {
+    let alive = true;
     const t = localStorage.getItem("checkinout_token");
     const u = localStorage.getItem("checkinout_user");
+    let parsedUser = null;
     if (t && u) {
       setToken(t);
-      try { setUsuario(JSON.parse(u)); } catch { /* noop */ }
+      try {
+        parsedUser = JSON.parse(u);
+        setUsuario(parsedUser);
+      } catch {
+        /* noop */
+      }
     }
     setLoading(false);
+
+    if (t) {
+      api
+        .get("/perfil")
+        .then((res) => {
+          if (!alive) return;
+          const perfilData = res?.data?.data;
+          if (!perfilData || typeof perfilData !== "object") return;
+          setUsuario((prev) => {
+            const base = prev || parsedUser || {};
+            const merged = {
+              ...base,
+              ...perfilData,
+              empresa_id: perfilData.empresa_id ?? base.empresa_id,
+              empresa_nombre: perfilData.empresa_nombre ?? base.empresa_nombre,
+              obra_id: perfilData.obra_id ?? null,
+              obra_nombre: perfilData.obra_nombre ?? null,
+            };
+            try {
+              localStorage.setItem("checkinout_user", JSON.stringify(merged));
+            } catch {
+              /* noop */
+            }
+            return merged;
+          });
+        })
+        .catch(() => {
+          /* noop: el interceptor de axios maneja 401 si el token expiró */
+        });
+    }
+
+    return () => {
+      alive = false;
+    };
   }, []);
 
   const login = async (email, password) => {

@@ -4,6 +4,11 @@ const { crearNotificacion } = require('../utils/notificaciones');
 const { enviarCorreoNovedadRegistrada, enviarCorreoNovedadResuelta } = require('../utils/emails');
 const { obtenerNombreCompleto } = require('../utils/usuario');
 const { normalizarOracion } = require('../utils/texto');
+const {
+  ROLES_CON_OBRA,
+  obtenerObrasAsignadasUsuario,
+  usuarioTieneAccesoAObra
+} = require('../utils/obrasUsuario');
 
 const TIPOS_NOVEDAD = [
   'accidente_laboral',
@@ -16,6 +21,26 @@ const TIPOS_NOVEDAD = [
 const listar = async (req, res) => {
   try {
     const { obra_id } = req.query;
+    let obrasPermitidasIds = null;
+    if (ROLES_CON_OBRA.has(req.usuario?.rol)) {
+      if (obra_id) {
+        const tieneAcceso = await usuarioTieneAccesoAObra(db, {
+          usuarioId: req.usuario.id,
+          empresaId: req.usuario.empresa_id,
+          rol: req.usuario.rol,
+          obraId: obra_id
+        });
+        if (!tieneAcceso) return error(res, 'No tienes acceso a esta obra', 403);
+      } else {
+        const obras = await obtenerObrasAsignadasUsuario(db, {
+          usuarioId: req.usuario.id,
+          empresaId: req.usuario.empresa_id,
+          rol: req.usuario.rol
+        });
+        obrasPermitidasIds = obras.map((o) => Number(o.id)).filter(Boolean);
+      }
+    }
+
     let query = `
 SELECT n.*, 
   CONCAT(t.nombre,' ',t.apellido) AS trabajador_nombre,
@@ -36,6 +61,14 @@ WHERE n.empresa_id = ?
     if (obra_id) {
       query += ' AND n.obra_id = ?';
       params.push(obra_id);
+    } else if (obrasPermitidasIds) {
+      if (obrasPermitidasIds.length > 0) {
+        query += ` AND (n.obra_id IN (${obrasPermitidasIds.map(() => '?').join(',')}) OR n.reportado_por = ?)`;
+        params.push(...obrasPermitidasIds, req.usuario.id);
+      } else {
+        query += ' AND n.reportado_por = ?';
+        params.push(req.usuario.id);
+      }
     }
     query += ' ORDER BY n.created_at DESC';
     const [rows] = await db.query(query, params);
@@ -61,6 +94,18 @@ const crear = async (req, res) => {
     return error(res, 'Tipo de novedad inválido', 400);
   }
   try {
+    if (obra_id && ROLES_CON_OBRA.has(req.usuario?.rol)) {
+      const tieneAcceso = await usuarioTieneAccesoAObra(db, {
+        usuarioId: req.usuario.id,
+        empresaId: req.usuario.empresa_id,
+        rol: req.usuario.rol,
+        obraId: obra_id
+      });
+      if (!tieneAcceso) {
+        return error(res, 'No tienes acceso a esta obra', 403);
+      }
+    }
+
     const [result] = await db.query(
       `INSERT INTO novedades (empresa_id, obra_id, trabajador_id, reportado_por, tipo, descripcion, fecha, soporte_url)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,

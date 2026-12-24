@@ -3,6 +3,11 @@ const { success, error } = require('../utils/response');
 const { registrarAuditoria } = require('../utils/audit');
 const { normalizarTitleCase, normalizarCodigo, normalizarEmail } = require('../utils/texto');
 const {
+  obtenerObrasAsignadasUsuario,
+  usuarioTieneAccesoAObra,
+  sincronizarObraEnUsuarioSiVacio
+} = require('../utils/obrasUsuario');
+const {
   construirPlantillaObrasWorkbook,
   generarExcelObras,
   parsearYValidarPlantillaObras
@@ -90,8 +95,22 @@ const validarDatosObra = (datos, res) => {
 const listar = async (req, res) => {
   try {
     const verTodas = req.query.todas === '1' || req.query.todas === 'true';
-    let query = `
-      SELECT o.*,
+
+    if (!verTodas && (req.usuario.rol === 'inspector_sst' || req.usuario.rol === 'encargado')) {
+      const rows = await obtenerObrasAsignadasUsuario(db, {
+        usuarioId: req.usuario.id,
+        empresaId: req.usuario.empresa_id,
+        rol: req.usuario.rol
+      });
+      return success(res, rows);
+    }
+
+    if (verTodas && req.usuario.rol !== 'administrador' && req.usuario.rol !== 'encargado') {
+      return error(res, 'No autorizado', 403);
+    }
+
+    const [rows] = await db.query(
+      `SELECT o.*,
         u.nombre AS responsable_nombre, u.apellido AS responsable_apellido,
         ue.nombre AS encargado_nombre, ue.apellido AS encargado_apellido,
         (
@@ -107,24 +126,27 @@ const listar = async (req, res) => {
       FROM obras o
       LEFT JOIN usuarios u ON u.id = o.responsable_sst_id
       LEFT JOIN usuarios ue ON ue.id = o.encargado_id
-      WHERE o.empresa_id = ?`;
-    const params = [req.usuario.empresa_id];
-
-    if (!verTodas) {
-      if (req.usuario.rol === 'inspector_sst') {
-        query += ' AND o.responsable_sst_id = ?';
-        params.push(req.usuario.id);
-      } else if (req.usuario.rol === 'encargado') {
-        query += ' AND o.encargado_id = ?';
-        params.push(req.usuario.id);
-      }
-    } else if (req.usuario.rol !== 'administrador' && req.usuario.rol !== 'encargado') {
-      return error(res, 'No autorizado', 403);
-    }
-
-    query += ' ORDER BY o.created_at DESC';
-    const [rows] = await db.query(query, params);
+      WHERE o.empresa_id = ?
+      ORDER BY o.created_at DESC`,
+      [req.usuario.empresa_id]
+    );
     return success(res, rows);
+  } catch (err) {
+    return error(res, err.message, 500);
+  }
+};
+
+const miObra = async (req, res) => {
+  try {
+    const obras = await obtenerObrasAsignadasUsuario(db, {
+      usuarioId: req.usuario.id,
+      empresaId: req.usuario.empresa_id,
+      rol: req.usuario.rol
+    });
+    return success(res, {
+      obra: obras[0] || null,
+      obras
+    });
   } catch (err) {
     return error(res, err.message, 500);
   }
@@ -132,6 +154,15 @@ const listar = async (req, res) => {
 
 const obtener = async (req, res) => {
   try {
+    if (req.usuario.rol === 'inspector_sst' || req.usuario.rol === 'encargado') {
+      const tieneAcceso = await usuarioTieneAccesoAObra(db, {
+        usuarioId: req.usuario.id,
+        empresaId: req.usuario.empresa_id,
+        rol: req.usuario.rol,
+        obraId: req.params.id
+      });
+      if (!tieneAcceso) return error(res, 'Obra no encontrada', 404);
+    }
     const [rows] = await db.query(`
       SELECT o.*,
         u.nombre AS responsable_nombre, u.apellido AS responsable_apellido,
@@ -142,14 +173,7 @@ const obtener = async (req, res) => {
       WHERE o.id = ? AND o.empresa_id = ?
     `, [req.params.id, req.usuario.empresa_id]);
     if (!rows.length) return error(res, 'Obra no encontrada', 404);
-    const obra = rows[0];
-    if (req.usuario.rol === 'inspector_sst' && Number(obra.responsable_sst_id) !== Number(req.usuario.id)) {
-      return error(res, 'Obra no encontrada', 404);
-    }
-    if (req.usuario.rol === 'encargado' && Number(obra.encargado_id) !== Number(req.usuario.id)) {
-      return error(res, 'Obra no encontrada', 404);
-    }
-    return success(res, obra);
+    return success(res, rows[0]);
   } catch (err) {
     return error(res, err.message, 500);
   }
@@ -217,6 +241,20 @@ const crear = async (req, res) => {
         idDispositivoSanitized
       ]
     );
+    if (responsableSstIdSanitized) {
+      await sincronizarObraEnUsuarioSiVacio(db, {
+        usuarioId: responsableSstIdSanitized,
+        empresaId: req.usuario.empresa_id,
+        obraId: result.insertId
+      });
+    }
+    if (encargadoIdSanitized) {
+      await sincronizarObraEnUsuarioSiVacio(db, {
+        usuarioId: encargadoIdSanitized,
+        empresaId: req.usuario.empresa_id,
+        obraId: result.insertId
+      });
+    }
     return success(res, { id: result.insertId, codigo }, 201);
   } catch (err) {
     return error(res, err.message, 500);
@@ -257,6 +295,20 @@ const actualizar = async (req, res) => {
       ]
     );
     if (!result.affectedRows) return error(res, 'Obra no encontrada', 404);
+    if (responsableSstIdSanitized) {
+      await sincronizarObraEnUsuarioSiVacio(db, {
+        usuarioId: responsableSstIdSanitized,
+        empresaId: req.usuario.empresa_id,
+        obraId: req.params.id
+      });
+    }
+    if (encargadoIdSanitized) {
+      await sincronizarObraEnUsuarioSiVacio(db, {
+        usuarioId: encargadoIdSanitized,
+        empresaId: req.usuario.empresa_id,
+        obraId: req.params.id
+      });
+    }
     return success(res, { mensaje: 'Actualizada correctamente' });
   } catch (err) {
     return error(res, err.message, 500);
@@ -548,7 +600,7 @@ const importarExcel = async (req, res) => {
       }
 
       try {
-        await conn.query(
+        const [insObra] = await conn.query(
           `INSERT INTO obras (empresa_id, codigo, nombre, ciudad, direccion, fecha_inicio, fecha_fin, estado, responsable_sst_id, encargado_id)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
@@ -564,6 +616,20 @@ const importarExcel = async (req, res) => {
             encargadoId
           ]
         );
+        if (responsableSstId && insObra?.insertId) {
+          await sincronizarObraEnUsuarioSiVacio(conn, {
+            usuarioId: responsableSstId,
+            empresaId,
+            obraId: insObra.insertId
+          });
+        }
+        if (encargadoId && insObra?.insertId) {
+          await sincronizarObraEnUsuarioSiVacio(conn, {
+            usuarioId: encargadoId,
+            empresaId,
+            obraId: insObra.insertId
+          });
+        }
         codigosExistentes.add(codigoFinal);
         importados++;
       } catch (rowErr) {
@@ -696,6 +762,7 @@ const eliminar = async (req, res) => {
 
 module.exports = {
   listar,
+  miObra,
   obtener,
   crear,
   actualizar,

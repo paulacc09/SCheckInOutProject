@@ -66,6 +66,7 @@ function descriptorParaCamara(t) {
 
 export default function Asistencia() {
   const { usuario } = useAuth();
+  const [obras, setObras] = useState([]);
   const [obra, setObra] = useState(null);
   const [jornada, setJornada] = useState(null);
   const [resumenRows, setResumenRows] = useState([]);
@@ -122,6 +123,7 @@ export default function Asistencia() {
         const obrasList = normalizarListaObras(bodyObras);
         const obraAsignada = obtenerObraAsignada(obrasList, usuario);
         if (!alive) return;
+        setObras(obrasList);
         setObra(obraAsignada);
 
         if (!obraAsignada) {
@@ -140,6 +142,7 @@ export default function Asistencia() {
             err.response?.data?.message ||
             "No se pudo cargar la asistencia"
         );
+        setObras([]);
         setObra(null);
         setJornada(null);
         setResumenRows([]);
@@ -153,6 +156,22 @@ export default function Asistencia() {
       alive = false;
     };
   }, [cargarResumen, refrescarJornada, usuario]);
+
+  const cambiarObraActiva = async (obraIdNuevo) => {
+    const elegida = obras.find((o) => String(o.id) === String(obraIdNuevo)) ?? null;
+    if (!elegida || elegida.id === obra?.id) return;
+    setObra(elegida);
+    setErrorJornada("");
+    try {
+      await Promise.all([refrescarJornada(elegida.id), cargarResumen(elegida.id)]);
+    } catch (err) {
+      setErrorJornada(
+        err.response?.data?.mensaje ||
+          err.response?.data?.message ||
+          "No se pudo cargar la obra seleccionada"
+      );
+    }
+  };
 
   useEffect(() => {
     if (!obra?.id) return undefined;
@@ -443,7 +462,22 @@ export default function Asistencia() {
             <div className="bg-[#1e3a5f] text-white rounded-xl px-6 py-4 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
               <div className="space-y-1">
                 <p className="text-xs font-semibold tracking-widest opacity-70">OBRA ACTIVA</p>
-                <p className="text-xl font-bold">{obra.nombre || "—"}</p>
+                {obras.length > 1 ? (
+                  <select
+                    className="bg-white/10 border border-white/30 text-white rounded-lg px-3 py-1.5 text-base font-bold focus:outline-none focus:ring-2 focus:ring-white/50"
+                    value={obra.id}
+                    onChange={(e) => cambiarObraActiva(e.target.value)}
+                    aria-label="Seleccionar obra activa"
+                  >
+                    {obras.map((o) => (
+                      <option key={o.id} value={o.id} className="text-slate-900">
+                        {o.nombre || o.codigo || `Obra #${o.id}`}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <p className="text-xl font-bold">{obra.nombre || "—"}</p>
+                )}
                 <p className="text-sm opacity-90">
                   {jornada && horaJornada
                     ? `Jornada iniciada hoy ${horaJornada} - Responsable: ${responsableTxt || usuario?.nombre || "—"}`

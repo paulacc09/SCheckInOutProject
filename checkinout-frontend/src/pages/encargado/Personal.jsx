@@ -56,6 +56,7 @@ function badgeEstadoDia(estado) {
 export default function Personal() {
   const { usuario } = useAuth();
 
+  const [obras, setObras] = useState([]);
   const [obra, setObra] = useState(null);
   const [jornada, setJornada] = useState(null);
   const [trabajadores, setTrabajadores] = useState([]);
@@ -70,22 +71,9 @@ export default function Personal() {
 
   const fecha = hoyISO();
 
-  const cargarDatos = useCallback(async () => {
-    setLoading(true);
-    setError("");
-    try {
-      const [{ data: obrasBody }, subRes] = await Promise.all([
-        api.get("/obras"),
-        api.get("/subcargos"),
-      ]);
-      const obrasList = normalizarListaObras(obrasBody);
-      const obraAsignada = obtenerObraAsignada(obrasList, usuario);
-      setObra(obraAsignada);
-
-      const subRaw = unwrap(subRes.data);
-      setSubcargos(Array.isArray(subRaw) ? subRaw : []);
-
-      if (!obraAsignada?.id) {
+  const cargarDatosObra = useCallback(
+    async (obraSeleccionada) => {
+      if (!obraSeleccionada?.id) {
         setTrabajadores([]);
         setResumenRows([]);
         setJornada(null);
@@ -93,11 +81,11 @@ export default function Personal() {
       }
 
       const [{ data: trabBody }, { data: resumenBody }, { data: jornBody }] = await Promise.all([
-        api.get("/trabajadores", { params: { obra_id: obraAsignada.id, limit: 500 } }),
+        api.get("/trabajadores", { params: { obra_id: obraSeleccionada.id, limit: 500 } }),
         api.get("/asistencia/resumen-trabajadores", {
-          params: { obra_id: obraAsignada.id, fecha },
+          params: { obra_id: obraSeleccionada.id, fecha },
         }),
-        api.get("/asistencia/jornadas", { params: { obra_id: obraAsignada.id } }),
+        api.get("/asistencia/jornadas", { params: { obra_id: obraSeleccionada.id } }),
       ]);
 
       const rawTrab = unwrap(trabBody);
@@ -114,8 +102,30 @@ export default function Personal() {
 
       const jList = Array.isArray(unwrap(jornBody)) ? unwrap(jornBody) : [];
       setJornada(jList.find((j) => j.estado === "abierta") ?? null);
+    },
+    [fecha]
+  );
+
+  const cargarDatos = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const [{ data: obrasBody }, subRes] = await Promise.all([
+        api.get("/obras"),
+        api.get("/subcargos"),
+      ]);
+      const obrasList = normalizarListaObras(obrasBody);
+      const obraAsignada = obtenerObraAsignada(obrasList, usuario);
+      setObras(obrasList);
+      setObra(obraAsignada);
+
+      const subRaw = unwrap(subRes.data);
+      setSubcargos(Array.isArray(subRaw) ? subRaw : []);
+
+      await cargarDatosObra(obraAsignada);
     } catch (err) {
       setError(err.response?.data?.mensaje || err.response?.data?.message || "No se pudo cargar el personal");
+      setObras([]);
       setObra(null);
       setTrabajadores([]);
       setResumenRows([]);
@@ -123,7 +133,22 @@ export default function Personal() {
     } finally {
       setLoading(false);
     }
-  }, [fecha, usuario]);
+  }, [cargarDatosObra, usuario]);
+
+  const cambiarObraActiva = async (obraIdNuevo) => {
+    const elegida = obras.find((o) => String(o.id) === String(obraIdNuevo)) ?? null;
+    if (!elegida || elegida.id === obra?.id) return;
+    setObra(elegida);
+    setLoading(true);
+    setError("");
+    try {
+      await cargarDatosObra(elegida);
+    } catch (err) {
+      setError(err.response?.data?.mensaje || err.response?.data?.message || "No se pudo cargar el personal");
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
     void cargarDatos();
@@ -218,7 +243,22 @@ export default function Personal() {
             <div className="bg-[#1e3a5f] text-white rounded-xl px-6 py-4 flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
               <div className="space-y-1 min-w-0">
                 <p className="text-xs font-semibold tracking-widest opacity-70">OBRA ACTIVA</p>
-                <p className="text-xl font-bold truncate">{obra.nombre || "—"}</p>
+                {obras.length > 1 ? (
+                  <select
+                    className="bg-white/10 border border-white/30 text-white rounded-lg px-3 py-1.5 text-base font-bold focus:outline-none focus:ring-2 focus:ring-white/50"
+                    value={obra.id}
+                    onChange={(e) => cambiarObraActiva(e.target.value)}
+                    aria-label="Seleccionar obra activa"
+                  >
+                    {obras.map((o) => (
+                      <option key={o.id} value={o.id} className="text-slate-900">
+                        {o.nombre || o.codigo || `Obra #${o.id}`}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <p className="text-xl font-bold truncate">{obra.nombre || "—"}</p>
+                )}
                 <p className="text-sm opacity-90">{obra.ciudad || "—"}</p>
                 <p className="text-sm opacity-90">
                   {jornada && horaJornada

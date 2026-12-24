@@ -2,6 +2,7 @@ const db = require('../config/db');
 const { success, error } = require('../utils/response');
 const { crearNotificacion } = require('../utils/notificaciones');
 const { enviarCorreoDocumentoProximoVencer, enviarCorreoDocumentoVencido } = require('../utils/emails');
+const { ROLES_CON_OBRA, usuarioTieneAccesoAObra } = require('../utils/obrasUsuario');
 
 const TIPOS_DOCUMENTO = ['curso_alturas', 'examen_medico'];
 
@@ -87,6 +88,19 @@ const notificarAdminsDocumento = async (req, estadoDoc, tipo, trabajador_id, dif
 
 const listar = async (req, res) => {
   try {
+    const obraId = req.query.obra_id ? String(req.query.obra_id).trim() : '';
+    if (obraId && ROLES_CON_OBRA.has(req.usuario?.rol)) {
+      const tieneAcceso = await usuarioTieneAccesoAObra(db, {
+        usuarioId: req.usuario.id,
+        empresaId: req.usuario.empresa_id,
+        rol: req.usuario.rol,
+        obraId
+      });
+      if (!tieneAcceso) {
+        return error(res, 'No tienes acceso a esta obra', 403);
+      }
+    }
+
     let query = `
   SELECT d.*,
     CONCAT(t.nombre,' ',t.apellido) AS trabajador_nombre,
@@ -99,6 +113,13 @@ const listar = async (req, res) => {
     if (req.query.estado) {
       query += ' AND d.estado = ?';
       params.push(req.query.estado);
+    }
+    if (obraId) {
+      query += ` AND EXISTS (
+        SELECT 1 FROM asignaciones a
+        WHERE a.trabajador_id = t.id AND a.obra_id = ? AND a.estado = 'activo'
+      )`;
+      params.push(obraId);
     }
     query += ' ORDER BY d.fecha_vencimiento ASC';
     const [rows] = await db.query(query, params);

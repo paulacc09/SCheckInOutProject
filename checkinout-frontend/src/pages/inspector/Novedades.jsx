@@ -131,7 +131,7 @@ export default function Novedades() {
         obra_id: form.obra_id,
       });
       setForm({
-        obra_id: "",
+        obra_id: obras.length === 1 ? String(obras[0].id) : form.obra_id,
         trabajador_id: "",
         tipo: "accidente_laboral",
         descripcion: "",
@@ -192,7 +192,6 @@ export default function Novedades() {
         const nov = novRes.data.data || novRes.data;
         const obrasList = normalizarListaObras(obrasRes.data);
         const obraAsignada = obtenerObraAsignada(obrasList, usuario);
-        const obs = obraAsignada ? [obraAsignada] : obrasList;
 
         let tb = [];
         if (obraAsignada?.id) {
@@ -203,7 +202,7 @@ export default function Novedades() {
         }
 
         setNovedades(Array.isArray(nov) ? nov : []);
-        setObras(Array.isArray(obs) ? obs : []);
+        setObras(obrasList);
         setTrabajadores(Array.isArray(tb) ? tb : []);
         if (obraAsignada?.id) {
           setForm((f) => ({ ...f, obra_id: String(obraAsignada.id) }));
@@ -227,9 +226,26 @@ export default function Novedades() {
 
   const maxFecha = new Date().toISOString().slice(0, 10);
 
+  const handleObraChange = async (nuevoObraId) => {
+    setForm((f) => ({ ...f, obra_id: nuevoObraId, trabajador_id: "" }));
+    if (!nuevoObraId) {
+      setTrabajadores([]);
+      return;
+    }
+    try {
+      const trabRes = await api.get("/trabajadores", {
+        params: { obra_id: nuevoObraId, limit: 500 },
+      });
+      const tb = trabRes.data?.data?.trabajadores ?? trabRes.data?.trabajadores ?? [];
+      setTrabajadores(Array.isArray(tb) ? tb : []);
+    } catch {
+      setTrabajadores([]);
+    }
+  };
+
   const resetForm = () => {
     setForm({
-      obra_id: "",
+      obra_id: obras.length ? String(obras[0].id) : "",
       trabajador_id: "",
       tipo: "accidente_laboral",
       descripcion: "",
@@ -339,7 +355,7 @@ export default function Novedades() {
                   <select
                     className="select w-full"
                     value={form.obra_id}
-                    onChange={(e) => setForm((f) => ({ ...f, obra_id: e.target.value }))}
+                    onChange={(e) => handleObraChange(e.target.value)}
                   >
                     <option value="">Seleccione obra</option>
                     {obras.map((o) => (

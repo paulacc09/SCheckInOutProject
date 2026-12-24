@@ -3,6 +3,7 @@ const pool = require('../config/db');
 const { success, error } = require('../utils/response');
 const { subirFoto } = require('../utils/cloudinary');
 const { normalizarTitleCase } = require('../utils/texto');
+const { obtenerObraPrincipalUsuario } = require('../utils/obrasUsuario');
 
 const getUsuarioId = (req) => req.user?.id ?? req.usuario?.id;
 
@@ -12,12 +13,22 @@ const getPerfil = async (req, res) => {
 
   try {
     const [rows] = await pool.execute(
-      `SELECT id, nombre, apellido, email, cedula, tipo_documento, telefono, rol, foto_url
+      `SELECT id, nombre, apellido, email, cedula, tipo_documento, telefono, rol, empresa_id, obra_id, foto_url
        FROM usuarios WHERE id = ? LIMIT 1`,
       [id]
     );
     if (!rows.length) return error(res, 'Usuario no encontrado', 404);
-    return success(res, rows[0]);
+    const u = rows[0];
+    const obraPrincipal = await obtenerObraPrincipalUsuario(pool, {
+      usuarioId: u.id,
+      empresaId: u.empresa_id,
+      rol: u.rol
+    }).catch(() => null);
+    return success(res, {
+      ...u,
+      obra_id: obraPrincipal ? obraPrincipal.id : (u.obra_id ?? null),
+      obra_nombre: obraPrincipal ? obraPrincipal.nombre : null
+    });
   } catch (err) {
     console.error(err);
     return error(res, 'Error interno del servidor', 500);

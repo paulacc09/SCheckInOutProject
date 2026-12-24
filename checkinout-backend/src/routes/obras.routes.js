@@ -2,6 +2,7 @@ const router = require('express').Router();
 const multer = require('multer');
 const {
   listar,
+  miObra,
   obtener,
   crear,
   actualizar,
@@ -41,6 +42,7 @@ const manejarUploadExcel = (req, res, next) => {
 router.use(verificarToken);
 
 router.get('/', listar);
+router.get('/mi-obra', miObra);
 router.get('/stats', stats);
 router.get('/pendientes', pendientes);
 router.get('/plantilla', descargarPlantilla);

@@ -4,6 +4,7 @@ const db = require('../config/db');
 const { success, error } = require('../utils/response');
 const { enviarCorreoBienvenida } = require('../utils/emails');
 const { normalizarTitleCase, normalizarEmail } = require('../utils/texto');
+const { sincronizarResponsableEnObraSiVacio } = require('../utils/obrasUsuario');
 const {
   construirPlantillaUsuariosWorkbook,
   generarExcelUsuarios,
@@ -107,6 +108,15 @@ const crear = async (req, res) => {
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [empresaId, nombreNorm, apellidoNorm, emailNorm, password_hash, rol, obraIdSanitized, cedula || null, tipo_documento || 'CC', telefono || null]
     );
+
+    if (obraIdSanitized && (rol === 'inspector_sst' || rol === 'encargado')) {
+      await sincronizarResponsableEnObraSiVacio(db, {
+        obraId: obraIdSanitized,
+        empresaId,
+        usuarioId: result.insertId,
+        rol
+      });
+    }
 
     // Sincronizar con Gestión de Personal (trabajadores)
     const [trabExiste] = await db.query(
@@ -270,6 +280,15 @@ const actualizar = async (req, res) => {
        WHERE usuario_id = ? AND empresa_id = ?`,
       [nombreNorm, apellidoNorm, rol, cedula || '', tipo_documento || 'CC', telefono || null, estado === 'inactivo' ? 'inactivo' : 'activo', id, empresaId]
     );
+
+    if (obraIdSanitized && estado !== 'inactivo' && (rol === 'inspector_sst' || rol === 'encargado')) {
+      await sincronizarResponsableEnObraSiVacio(db, {
+        obraId: obraIdSanitized,
+        empresaId,
+        usuarioId: id,
+        rol
+      });
+    }
 
     return success(res, { mensaje: 'Usuario actualizado' });
   } catch (err) {
@@ -658,6 +677,15 @@ const importarExcel = async (req, res) => {
               estadoTrab
             ]
           );
+        }
+
+        if (obraId && estadoFinal === 'activo' && (rolFinal === 'inspector_sst' || rolFinal === 'encargado')) {
+          await sincronizarResponsableEnObraSiVacio(conn, {
+            obraId,
+            empresaId,
+            usuarioId: userRes.insertId,
+            rol: rolFinal
+          });
         }
 
         await conn.commit();

@@ -35,8 +35,8 @@ function badgeEstado(estado) {
 }
 
 export default function Documentos({ readOnly = false }) {
-  const { user } = useAuth();
-  const isReadOnly = Boolean(readOnly || user?.rol === "inspector_sst");
+  const { usuario } = useAuth();
+  const isReadOnly = Boolean(readOnly || usuario?.rol === "inspector_sst");
   const [tab, setTab] = useState("Todos");
   const [q, setQ] = useState("");
   const [estadoFiltro, setEstadoFiltro] = useState("");
